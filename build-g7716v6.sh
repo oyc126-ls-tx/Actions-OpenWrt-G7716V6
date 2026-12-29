@@ -34,6 +34,7 @@ unsquashfs -q -d "$ROOTFS" "$TDIR/root"
 
 # Target-architecture emulation so apk runs its own post-install scripts natively.
 install -m 0755 /usr/bin/qemu-aarch64-static "$ROOTFS/usr/bin/qemu-aarch64-static"
+rm -f "$ROOTFS/etc/resolv.conf"
 cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
 
 apk_chroot() {
@@ -101,6 +102,7 @@ fi
 
 # Clean up before repacking
 rm -f "$ROOTFS/usr/bin/qemu-aarch64-static" "$ROOTFS/etc/resolv.conf"
+ln -s /tmp/resolv.conf.d/resolv.conf.auto "$ROOTFS/etc/resolv.conf"
 rm -rf "$ROOTFS/var/cache/apk" "$ROOTFS/tmp"/*
 mkdir -p "$ROOTFS/tmp"
 
