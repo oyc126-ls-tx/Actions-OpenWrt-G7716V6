@@ -8,7 +8,7 @@
   - ImmortalWrt SNAPSHOT `r44174+1-4f0f60faef`，Linux 6.18.66，`zx279133/generic`，apk 包管理
   - 216 个基础包，含 `kmod-ath12k` + QCN9274 固件、`luci-app-zx279133-hw`（硬件信息页）、94 个内核模块、Airoha PON、USB/文件系统
   - FIT 内核（`sysupgrade-zte_g7716v6/kernel`）与 `CONTROL` 原样保留；只扩展 squashfs rootfs
-- 分区（与 BootWeb ZX279133 标准布局一致）：前 6 个原厂分区只读（`u-boot`/`others`/`parameter tags`/`wlan`/`usercfg`/`middle`，保住 Wi-Fi 与光口逐机校准），`kernel1` 16 MiB @`0x1700000` 只读，UBI 185 MiB @`0x4700000` 可写
+- 基线 DTB 分区：`u-boot`、`others`、`parameter tags`、`wlan`、`usercfg` 只读；`middle` 不带只读属性（本构建不写入）。`kernel1` **48 MiB** @`0x1700000` 只读，`kernel2` UBI **185 MiB** @`0x4700000` 可写。保留逐机 Wi-Fi/光口校准，不把 BootWeb 视为绝对防砖保证。
 - 与设备当前 GWRT 7.4.0 的 `ubi` @`0x2700000`（217 MiB）不同；切换时须在 BootWeb 重建 UBI，原厂 11 分区备份可兜底
 
 ## 新增服务
@@ -18,7 +18,8 @@
 | 组网 | **XXMesh**（`xxxpush/xxmesh` 1.1.0-r10 + `xxmesh-agent` 1.2.0-r8，预编译 `aarch64_cortex-a53` apk）：`zmeshd`、`zmeshd-ir`（全 7 协议模块）、`zmesh-ctl`、`luci-app-zmesh` 中文界面，跨品牌混组 + 802.11k/v/r 漫游；默认启用控制器、有线回程，并同步现有 Wi-Fi SSID/密钥 |
 | 主题 | MaoFan v1.3.4（`luci-theme-maofan`、`luci-app-maofan`、`maofan-data`、`maofan-stun`），默认启用 |
 | IPTV/组播备用 | `igmpproxy`、`udpxy`，**默认关闭**，不改动现有网络 |
-| NAS/USB | Samba4 + LuCI、autosamba、automount（内核已自带 ext4/exfat/ntfs3/vfat/UAS） |
+| NAS/USB | Samba4 + LuCI、autosamba、block-mount（内核已自带 ext4/exfat/ntfs3/vfat/UAS） |
+| 订阅代理 | mihomo v1.19.36 + 固定 MetaCubeXD 静态面板 + LuCI 配置页。开机待命，填 HTTPS Clash YAML 订阅后下载并校验；仅公网 IPv4 TCP REDIRECT，IPv6/UDP/QUIC 直连，DNS 维持原设置。仅导入节点，不导入远程 DNS/监听端口/规则；默认公网 TCP 走所选节点。 |
 | 管理/工具 | ttyd、htop、nano、tcpdump、bash、curl、apk 包管理器 |
 
 > 未集成 PassWall：基线内核未编入 `kmod-nft-tproxy`/`kmod-nft-socket`，透明代理核心无法工作；不做"装了但不能用"的假集成。硬件信息页基线已自带。

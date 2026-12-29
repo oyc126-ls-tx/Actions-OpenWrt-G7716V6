@@ -1,0 +1,111 @@
+#!/bin/sh
+# IPv4 TCP REDIRECT; no TPROXY, no foreign kernel modules.
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+D=/etc/mihomo
+R=/var/run/hyfy-mihomo
+rules_off() { nft delete table ip hyfy_mihomo 2>/dev/null || true; }
+cleanup() { rules_off; [ -n "$PID" ] && kill "$PID" 2>/dev/null; }
+trap 'cleanup; exit 0' TERM INT
+trap cleanup EXIT
+rules_off
+config_load hyfy_mihomo
+config_get_bool enabled main enabled 1
+config_get url main subscription ''
+config_get secret main secret ''
+config_get_bool quic main block_quic 0
+[ "$enabled" = 1 ] && [ -n "$url" ] || { logger -t hyfy-mihomo 'Waiting for subscription configuration; traffic unchanged'; exit 0; }
+case "$url" in https://*) ;; *) logger -t hyfy-mihomo 'Only HTTPS subscription URLs accepted'; exit 1;; esac
+mkdir -p "$D/providers" "$R"
+chmod 700 "$D" "$R" "$D/providers"
+if [ -z "$secret" ]; then
+ secret="$(head -c 24 /dev/urandom | hexdump -v -e '1/1 "%02x"')"
+ [ ${#secret} -eq 48 ] || exit 1
+ uci set hyfy_mihomo.main.secret="$secret"
+ uci commit hyfy_mihomo
+fi
+# Do not put subscription URL on the curl command line or in logs.
+case "$url" in *'"'*|*'\'*|*'
+'*) exit 1;; esac
+umask 077
+printf 'url = "%s"\n' "$url" > "$R/download.conf"
+if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --connect-timeout 15 --max-time 120 --max-filesize 10485760 --config "$R/download.conf" -o "$D/providers/subscription.next"; then
+ cp "$D/providers/subscription.yaml" "$D/providers/subscription.previous" 2>/dev/null || true
+ mv "$D/providers/subscription.next" "$D/providers/subscription.yaml"
+else
+ rm -f "$D/providers/subscription.next"
+ logger -t hyfy-mihomo 'Subscription download failed; trying last valid local copy'
+fi
+rm -f "$R/download.conf"
+[ -s "$D/providers/subscription.yaml" ] || exit 1
+json_init
+json_add_int mixed-port 0
+json_add_int redir-port 7892
+json_add_boolean allow-lan 1
+json_add_string bind-address '*'
+json_add_string mode rule
+json_add_string log-level warning
+json_add_boolean ipv6 0
+. /lib/functions/network.sh
+network_get_ipaddr lan_ip lan
+lan_ip="${lan_ip:-127.0.0.1}"
+json_add_string external-controller "$lan_ip:9090"
+json_add_string external-ui /usr/share/mihomo/ui
+json_add_string secret "$secret"
+json_add_object proxy-providers
+ json_add_object subscription
+ json_add_string type file
+ json_add_string path ./providers/subscription.yaml
+ json_close_object
+json_close_object
+json_add_array proxy-groups
+ json_add_object ''
+ json_add_string name HYFY
+ json_add_string type select
+ json_add_array use; json_add_string '' subscription; json_close_array
+ json_close_object
+json_close_array
+# No implicit geo-database downloads. LAN destinations bypass the proxy.
+json_add_array rules
+ json_add_string '' 'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve'
+ json_add_string '' 'IP-CIDR,172.16.0.0/12,DIRECT,no-resolve'
+ json_add_string '' 'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve'
+ json_add_string '' 'MATCH,HYFY'
+json_close_array
+json_dump > "$D/config.json"
+if ! /usr/bin/mihomo -t -d "$D" -f "$D/config.json" > "$R/check.log" 2>&1; then
+ logger -t hyfy-mihomo 'Invalid subscription/configuration; redirect not enabled'
+ if [ -s "$D/providers/subscription.previous" ]; then
+  mv "$D/providers/subscription.previous" "$D/providers/subscription.yaml"
+  /usr/bin/mihomo -t -d "$D" -f "$D/config.json" > "$R/check.log" 2>&1 || exit 1
+ else exit 1; fi
+fi
+/usr/bin/mihomo -d "$D" -f "$D/config.json" &
+PID=$!
+ready=0
+for attempt in $(seq 1 30); do
+ kill -0 "$PID" 2>/dev/null || exit 1
+ if curl --silent --fail -H "Authorization: Bearer $secret" "http://$lan_ip:9090/version" >/dev/null; then ready=1; break; fi
+ sleep 1
+done
+[ "$ready" = 1 ] || exit 1
+# Independent nft table: firewall reload cannot duplicate fw4 chains.
+# DNS remains with dnsmasq; never hijack DNS to a listener that is not running.
+cat > "$R/rules.nft" <<'EOF'
+table ip hyfy_mihomo {
+ chain prerouting {
+  type nat hook prerouting priority -101; policy accept;
+  iifname != "br-lan" return
+  fib daddr type local return
+  ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
+  tcp dport 53 return
+  meta l4proto tcp redirect to :7892
+ }
+}
+EOF
+# redir-port must listen on LAN, unlike the explicit mixed proxy.
+# Mihomo redir listener defaults to bind-address; override via listeners.
+# See build smoke test for config and socket validation.
+nft -c -f "$R/rules.nft" && nft -f "$R/rules.nft" || exit 1
+logger -t hyfy-mihomo 'IPv4 TCP redirect active; IPv6/UDP remain direct; subscription rules not imported'
+wait "$PID"

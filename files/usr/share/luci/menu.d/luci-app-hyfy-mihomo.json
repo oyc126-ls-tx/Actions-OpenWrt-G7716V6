@@ -1,0 +1,1 @@
+{"admin/services/hyfy-mihomo":{"title":"Hyfy 订阅代理","order":65,"action":{"type":"view","path":"hyfy/mihomo"},"depends":{"acl":["luci-app-hyfy-mihomo"],"uci":{"hyfy_mihomo":true}}}}

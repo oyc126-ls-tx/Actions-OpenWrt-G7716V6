@@ -45,7 +45,7 @@ apk_chroot() {
 # additional userspace services from the ImmortalWrt snapshot feeds.
 REQUIRED_PKGS=(
   samba4-server luci-app-samba4 luci-i18n-samba4-zh-cn
-  autosamba automount
+  autosamba block-mount
   luci-app-ttyd luci-i18n-ttyd-zh-cn
   htop nano tcpdump bash curl
   igmpproxy udpxy
@@ -56,7 +56,19 @@ OPTIONAL_PKGS=(
   coreutils-timeout shadow
   luci-i18n-ttyd-zh-cn
 )
-apk_chroot update || echo "apk update failed; continuing with cached indexes" >&2
+apk_chroot update
+
+# Toolchain runtime packages are in target feeds, not the generic base feed.
+# Install only the pinned same-architecture userspace library; never add a
+# foreign target repository (which could replace kernel modules or libc).
+mkdir -p "$ROOTFS/hyfy-runtime"
+cp "$HERE"/packages/runtime/*.apk "$ROOTFS/hyfy-runtime/"
+runtime_pkgs=()
+for p in "$ROOTFS"/hyfy-runtime/*.apk; do runtime_pkgs+=("${p#"$ROOTFS"}"); done
+apk_chroot add --allow-untrusted "${runtime_pkgs[@]}"
+rm -rf "$ROOTFS/hyfy-runtime"
+# Keep installed kernel packages pinned: userspace additions must not replace them.
+cp "$ROOTFS/lib/apk/db/installed" "$WORK/apk-installed.before"
 
 for p in "${REQUIRED_PKGS[@]}"; do
   echo "[apk] required: $p"
@@ -71,7 +83,9 @@ done
 mkdir -p "$ROOTFS/hyfy-pkgs/xxmesh"
 cp "$HERE"/packages/xxmesh/*.apk "$ROOTFS/hyfy-pkgs/xxmesh/"
 echo "[apk] installing XXMesh local packages"
-apk_chroot add --allow-untrusted /hyfy-pkgs/xxmesh/*.apk || {
+xxmesh_pkgs=()
+for p in "$ROOTFS"/hyfy-pkgs/xxmesh/*.apk; do xxmesh_pkgs+=("${p#"$ROOTFS"}"); done
+apk_chroot add --allow-untrusted "${xxmesh_pkgs[@]}" || {
   echo "FAILED to install XXMesh packages" >&2; exit 1;
 }
 rm -rf -- "$ROOTFS/hyfy-pkgs"
@@ -88,11 +102,24 @@ for ipk in "$HERE"/packages/maofan/*.ipk; do
 done
 install -m 0755 "$HERE/packages/maofan/maofan-stun-linux-arm64" "$ROOTFS/usr/bin/maofan-stun"
 
+# Pinned static mihomo and offline dashboard. No runtime UI download needed.
+gzip -dc "$HERE/packages/mihomo/mihomo-linux-arm64-v1.19.36.gz" > "$ROOTFS/usr/bin/mihomo"
+chmod 0755 "$ROOTFS/usr/bin/mihomo"
+mkdir -p "$ROOTFS/usr/share/mihomo/ui"
+tar -xzf "$HERE/packages/mihomo/metacubexd-a05df2b.tar.gz" --strip-components=1 -C "$ROOTFS/usr/share/mihomo/ui"
+[ -s "$ROOTFS/usr/share/mihomo/ui/index.html" ]
+chroot "$ROOTFS" /usr/bin/qemu-aarch64-static /usr/bin/mihomo -v
+# Verify that ICU and Samba really load against the pinned userspace runtime.
+chroot "$ROOTFS" /usr/bin/qemu-aarch64-static /usr/sbin/smbd -V
+
 # Hyfy rootfs overlay (defaults, scripts, configs)
 cp -a "$HERE/files/." "$ROOTFS/"
 find "$ROOTFS/etc/uci-defaults" "$ROOTFS/etc/init.d" -type f 2>/dev/null | while read -r s; do
-  case "$s" in *99-g7716v6-hyfy-defaults|*hyfy-wifi-defaults) chmod 0755 "$s";; esac
+  case "$s" in *99-g7716v6-hyfy-defaults|*hyfy-wifi-defaults|*hyfy-mihomo) chmod 0755 "$s";; esac
 done
+
+chmod 0755 "$ROOTFS/usr/libexec/hyfy-mihomo"
+ln -sf ../init.d/hyfy-mihomo "$ROOTFS/etc/rc.d/S99hyfy-mihomo"
 
 # Default to MaoFan theme and Chinese UI
 if [ -f "$ROOTFS/etc/config/luci" ]; then
@@ -106,6 +133,20 @@ ln -s /tmp/resolv.conf.d/resolv.conf.auto "$ROOTFS/etc/resolv.conf"
 rm -rf "$ROOTFS/var/cache/apk" "$ROOTFS/tmp"/*
 mkdir -p "$ROOTFS/tmp"
 
+# Refuse changes to the installed kernel/module package set.
+python3 - "$WORK/apk-installed.before" "$ROOTFS/lib/apk/db/installed" <<'PY'
+import sys
+from pathlib import Path
+def modules(p):
+    result = {}
+    for stanza in Path(p).read_text().split('\n\n'):
+        f = dict(line.split(':', 1) for line in stanza.splitlines() if ':' in line)
+        name = f.get('P', '')
+        if name == 'kernel' or name.startswith('kmod-'):
+            result[name] = (f.get('V'), f.get('C'))
+    return result
+assert modules(sys.argv[1]) == modules(sys.argv[2]), 'Kernel/module packages changed'
+PY
 # Repack squashfs (same compression/block size as the base image)
 NEWROOT="$WORK/root.new"
 mksquashfs "$ROOTFS" "$NEWROOT" -comp xz -b 262144 -noappend -no-xattrs >/dev/null
@@ -119,4 +160,4 @@ rm -f "$IMG"
 tar -cf "$IMG" -C "$WORK" sysupgrade-zte_g7716v6
 (cd "$OUT" && sha256sum "$(basename "$IMG")" > "$(basename "$IMG").sha256")
 echo "Built: $IMG ($(stat -c %s "$IMG") bytes)"
-sha256sum -c "$IMG.sha256"
+(cd "$OUT" && sha256sum -c "$(basename "$IMG").sha256")
