@@ -30,14 +30,14 @@ grep -q 'BOARD=zte_g7716v6' "$TDIR/CONTROL" || { echo "Wrong board in CONTROL" >
 
 ROOTFS="$WORK/rootfs"
 unsquashfs -q -d "$ROOTFS" "$TDIR/root"
-[ -x "$ROOTFS/sbin/apk" ] || { echo "Base rootfs has no apk" >&2; exit 1; }
+[ -x "$ROOTFS/usr/bin/apk" ] || { echo "Base rootfs has no apk" >&2; exit 1; }
 
 # Target-architecture emulation so apk runs its own post-install scripts natively.
 install -m 0755 /usr/bin/qemu-aarch64-static "$ROOTFS/usr/bin/qemu-aarch64-static"
 cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
 
 apk_chroot() {
-  chroot "$ROOTFS" /usr/bin/qemu-aarch64-static /sbin/apk --no-cache "$@"
+  chroot "$ROOTFS" /usr/bin/qemu-aarch64-static /usr/bin/apk --no-cache "$@"
 }
 
 # Re-create the base image's package database state if needed, then install
