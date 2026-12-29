@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Build G7716V6 Hyfy on top of the pinned zte_g7716v6-allkmods-sysupgrade.bin.
+# The kernel FIT (DTB + drivers) and sysupgrade CONTROL are kept byte-identical;
+# only the squashfs rootfs is extended with Hyfy services.
+set -euo pipefail
+[ "$#" -eq 1 ] || { echo "Usage: $0 <workdir>" >&2; exit 2; }
+HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
+WORK="$(realpath -m -- "$1")"
+
+for cmd in unsquashfs mksquashfs tar sha256sum chroot; do
+  command -v "$cmd" >/dev/null || { echo "Missing tool: $cmd" >&2; exit 1; }
+done
+[ -x /usr/bin/qemu-aarch64-static ] || { echo "Missing /usr/bin/qemu-aarch64-static" >&2; exit 1; }
+
+BASE="$HERE/base/zte_g7716v6-allkmods-sysupgrade.bin"
+[ -f "$BASE" ] || { echo "Missing base image: $BASE" >&2; exit 1; }
+if [ -f "$HERE/base/BASE.sha256" ]; then
+  (cd "$HERE/base" && sha256sum -c BASE.sha256)
+fi
+
+rm -rf -- "$WORK"
+mkdir -p -- "$WORK"
+tar -xf "$BASE" -C "$WORK"
+TDIR="$WORK/sysupgrade-zte_g7716v6"
+[ -f "$TDIR/CONTROL" ] && [ -f "$TDIR/kernel" ] && [ -f "$TDIR/root" ] || {
+  echo "Unexpected base sysupgrade layout" >&2; exit 1;
+}
+grep -q 'BOARD=zte_g7716v6' "$TDIR/CONTROL" || { echo "Wrong board in CONTROL" >&2; exit 1; }
+
+ROOTFS="$WORK/rootfs"
+unsquashfs -q -d "$ROOTFS" "$TDIR/root"
+[ -x "$ROOTFS/sbin/apk" ] || { echo "Base rootfs has no apk" >&2; exit 1; }
+
+# Target-architecture emulation so apk runs its own post-install scripts natively.
+install -m 0755 /usr/bin/qemu-aarch64-static "$ROOTFS/usr/bin/qemu-aarch64-static"
+cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
+
+apk_chroot() {
+  chroot "$ROOTFS" /usr/bin/qemu-aarch64-static /sbin/apk --no-cache "$@"
+}
+
+# Re-create the base image's package database state if needed, then install
+# additional userspace services from the ImmortalWrt snapshot feeds.
+REQUIRED_PKGS=(
+  samba4-server luci-app-samba4 luci-i18n-samba4-zh-cn
+  autosamba automount
+  luci-app-ttyd luci-i18n-ttyd-zh-cn
+  htop nano tcpdump bash curl
+  igmpproxy udpxy
+  luci-app-package-manager
+)
+OPTIONAL_PKGS=(
+  luci-app-diskman luci-i18n-diskman-zh-cn
+  coreutils-timeout shadow
+  luci-i18n-ttyd-zh-cn
+)
+apk_chroot update || echo "apk update failed; continuing with cached indexes" >&2
+
+for p in "${REQUIRED_PKGS[@]}"; do
+  echo "[apk] required: $p"
+  apk_chroot add "$p" || { echo "FAILED to install required package: $p" >&2; exit 1; }
+done
+for p in "${OPTIONAL_PKGS[@]}"; do
+  echo "[apk] optional: $p"
+  apk_chroot add "$p" || echo "WARN: optional package unavailable: $p" >&2
+done
+
+# XXMesh (xxxpush/xxmesh 1.1.0-r10 + xxmesh-agent 1.2.0-r8, snapshot aarch64_cortex-a53)
+mkdir -p "$ROOTFS/hyfy-pkgs/xxmesh"
+cp "$HERE"/packages/xxmesh/*.apk "$ROOTFS/hyfy-pkgs/xxmesh/"
+echo "[apk] installing XXMesh local packages"
+apk_chroot add --allow-untrusted /hyfy-pkgs/xxmesh/*.apk || {
+  echo "FAILED to install XXMesh packages" >&2; exit 1;
+}
+rm -rf -- "$ROOTFS/hyfy-pkgs"
+
+# MaoFan theme (v1.3.4 release IPKs are gzip tar archives; maofan-stun is static aarch64)
+for ipk in "$HERE"/packages/maofan/*.ipk; do
+  name="$(basename "$ipk")"
+  tmp="$WORK/ipk-$name"
+  rm -rf -- "$tmp"; mkdir -p -- "$tmp"
+  tar -xzf "$ipk" -C "$tmp"
+  [ -f "$tmp/data.tar.gz" ] || { echo "Bad IPK: $name" >&2; exit 1; }
+  tar -xzf "$tmp/data.tar.gz" -C "$ROOTFS"
+  echo "[ipk] installed $name"
+done
+install -m 0755 "$HERE/packages/maofan/maofan-stun-linux-arm64" "$ROOTFS/usr/bin/maofan-stun"
+
+# Hyfy rootfs overlay (defaults, scripts, configs)
+cp -a "$HERE/files/." "$ROOTFS/"
+find "$ROOTFS/etc/uci-defaults" "$ROOTFS/etc/init.d" -type f 2>/dev/null | while read -r s; do
+  case "$s" in *99-g7716v6-hyfy-defaults|*hyfy-wifi-defaults) chmod 0755 "$s";; esac
+done
+
+# Default to MaoFan theme and Chinese UI
+if [ -f "$ROOTFS/etc/config/luci" ]; then
+  sed -i "s|option mediaurlbase '/luci-static/bootstrap'|option mediaurlbase '/luci-static/maofan'|" "$ROOTFS/etc/config/luci"
+  sed -i "s|option lang 'auto'|option lang 'zh_cn'|" "$ROOTFS/etc/config/luci"
+fi
+
+# Clean up before repacking
+rm -f "$ROOTFS/usr/bin/qemu-aarch64-static" "$ROOTFS/etc/resolv.conf"
+rm -rf "$ROOTFS/var/cache/apk" "$ROOTFS/tmp"/*
+mkdir -p "$ROOTFS/tmp"
+
+# Repack squashfs (same compression/block size as the base image)
+NEWROOT="$WORK/root.new"
+mksquashfs "$ROOTFS" "$NEWROOT" -comp xz -b 262144 -noappend -no-xattrs >/dev/null
+mv -f "$NEWROOT" "$TDIR/root"
+
+# TAR must stay uncompressed (BootWeb expects the raw sysupgrade tar)
+OUT="$HERE/output"
+mkdir -p "$OUT"
+IMG="$OUT/immortalwrt-Hyfy-zte_zx279133-zte_g7716v6-squashfs-sysupgrade.bin"
+rm -f "$IMG"
+tar -cf "$IMG" -C "$WORK" sysupgrade-zte_g7716v6
+(cd "$OUT" && sha256sum "$(basename "$IMG")" > "$(basename "$IMG").sha256")
+echo "Built: $IMG ($(stat -c %s "$IMG") bytes)"
+sha256sum -c "$IMG.sha256"

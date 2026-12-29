@@ -1,0 +1,36 @@
+#!/bin/sh
+# Hyfy defaults for ZTE G7716V6 on top of the allkmods ImmortalWrt base.
+# Base image already handles Chinese locale, timezone, LEDs and Airoha PON.
+set -e
+
+uci -q batch <<-EOF
+	set system.@system[0].hostname='G7716V6-Hyfy'
+	commit system
+	set luci.main.lang='zh_cn'
+	set luci.main.mediaurlbase='/luci-static/maofan'
+	commit luci
+EOF
+
+# XXMesh controller: sync the existing Wi-Fi SSID/passphrase so enabling the
+# controller never renames the user's network. Wired backhaul by default.
+CUR_SSID="$(uci -q get wireless.@wifi-iface[0].ssid || true)"
+CUR_KEY="$(uci -q get wireless.@wifi-iface[0].key || true)"
+[ -n "$CUR_SSID" ] && uci -q set zmesh.global.ssid="$CUR_SSID"
+[ -n "$CUR_KEY" ] && uci -q set zmesh.global.passphrase="$CUR_KEY"
+uci -q set zmesh.global.enabled='1'
+uci -q set zmesh.global.role='controller'
+uci -q set zmesh.global.backhaul_mode='wired'
+uci -q commit zmesh
+
+[ -x /etc/init.d/zmesh-agent ] && /etc/init.d/zmesh-agent disable >/dev/null 2>&1 || true
+[ -x /etc/init.d/zmeshd ] && /etc/init.d/zmeshd enable >/dev/null 2>&1 || true
+
+# IPTV / multicast are standby only: installed, never auto-enabled.
+[ -x /etc/init.d/igmpproxy ] && /etc/init.d/igmpproxy disable >/dev/null 2>&1 || true
+[ -x /etc/init.d/udpxy ] && /etc/init.d/udpxy disable >/dev/null 2>&1 || true
+
+# Enable local management services installed by Hyfy.
+[ -x /etc/init.d/ttyd ] && /etc/init.d/ttyd enable >/dev/null 2>&1 || true
+[ -x /etc/init.d/samba4 ] && /etc/init.d/samba4 enable >/dev/null 2>&1 || true
+
+exit 0

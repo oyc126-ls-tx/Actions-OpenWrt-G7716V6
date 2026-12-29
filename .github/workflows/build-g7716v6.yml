@@ -1,0 +1,45 @@
+name: G7716V6 Hyfy Builder
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'build-g7716v6.sh'
+      - 'base/**'
+      - 'packages/**'
+      - 'files/**'
+      - '.github/workflows/build-g7716v6.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools qemu-user-static
+
+      - name: Build Hyfy image from pinned allkmods base
+        run: |
+          sudo bash build-g7716v6.sh "$RUNNER_TEMP/g7716v6-work"
+
+      - name: Verify artifacts
+        run: |
+          cd output
+          sha256sum -c *.sha256
+          tar -tvf immortalwrt-Hyfy-zte_zx279133-zte_g7716v6-squashfs-sysupgrade.bin
+          ls -lh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-Hyfy-G7716V6-${{ github.run_number }}
+          path: output/
+          if-no-files-found: error
