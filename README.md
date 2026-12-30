@@ -61,6 +61,10 @@ GitHub Actions `G7716V6 Hyfy Full Source Build`（`.github/workflows/build-g7716
 - DTS 经 `dtc` 编译为 `image-zx279133-zte-g7716v6.dtb`（24,394 B），进入 FIT `zte_g7716v6.itb` 的 `config-1`；内核 `7.3.10`，target `zte/zx279133`，metadata `supported_devices=["zte,g7716v6","zte,zxhn-g7716v6"]`、`"dist": "immortalwrt-Hyfy"`；`/etc/openwrt_release` 中 `DISTRIB_ID='immortalwrt-Hyfy'`、`DISTRIB_DESCRIPTION='immortalwrt-Hyfy 25.12-SNAPSHOT r0-770b9f0'`。
 - 真实装进 rootfs 的 17 项校验全 `ok`：FTTR 三包（`zte-fttrd 1.0.0-r35`、`luci-app-zte-fttr 1.0.0-r13`、`kmod-zte-zx279201`）、XXMesh（`zmeshd`/`zmeshd-ir`/`zmesh-ctl 1.1.0-r10`、`zmesh-agent 1.2.0-r8`、`luci-app-zmesh 1.1.0-r7`）、`libzmeshd_ir.so`、`usr/lib/zmesh/modules/mod_*.so`、`ath12k.ko` / `npu.ko` / `spi-zx279133-ssp.ko`、`etc/zte/UX3326.ini`；`.config` 中 `prplmesh*`、`zmesh-backhaul` 均为未启用。
 
+**run6 的已知缺陷（该镜像不作为交付）**：run `52683436501` 的 GitHub Actions `push` 事件中，`HYFY_APPS: "${{ inputs.hyfy_apps == false && '0' || '1' }}"` 被误求值为 `0`，导致 `=== Hyfy userspace overlay skipped (HYFY_APPS=0)`。因此 run6 固件**不含** MaoFan 主题、MaoFan「主页」（`admin/dashboard` → `maofan/overview`）、硬件信息页（`admin/status/zx279133-hw`）、`99-g7716v6-hyfy-defaults` 与 `G7716V6-Hyfy` 品牌/hostname；LuCI 左上角显示的是 ZWRT 默认 hostname，并非发行版变成了 ZWRT（`/etc/openwrt_release` 与 metadata 仍是 `immortalwrt-Hyfy`）。
+
+**修复与后续构建**：commit `9113e6e` 把 workflow 改为 `HYFY_APPS: "${{ github.event_name == 'workflow_dispatch' && inputs.hyfy_apps == false && '0' || '1' }}"`，将 `luci-app-zx279133-hw` 作为本地 `src-link hyfy` feed 纳入源码编译并开启 `CONFIG_PACKAGE_luci-app-zx279133-hw=y`，在 `99-g7716v6-hyfy-defaults` 中同时设置 `system.@system[0].hostname='G7716V6-Hyfy'` 与 `maofan.main.brand_title='G7716V6-Hyfy'`，并扩充 verify 检查 MaoFan 主页与硬件信息页。run7（`52710600497`）确认 `HYFY_APPS: 1`，但在 overlay 阶段因 `base-files/usr/bin` 不存在而失败；commit `f7f68d8` 补 `mkdir -p -- "$OVERLAY/usr/bin"` 并把 `packages/**` 加入 push paths，run8（`52711269515`）构建中。
+
 ## 源码级 XXMesh 准备（不等同于固件已集成）
 
 固定三个提交：ZWRT `770b9f0`、xxmesh `dfa7abb`、xxmesh-agent `a5181cd`。在干净的 ZWRT checkout 上运行：
