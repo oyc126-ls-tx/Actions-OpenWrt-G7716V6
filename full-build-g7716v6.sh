@@ -390,7 +390,31 @@ tar -xf "$IMG" -C "$CHK"
 [ -d "$CHK/sysupgrade-zte_g7716v6" ] || die "sysupgrade tar has no sysupgrade-zte_g7716v6/"
 tar -tf "$IMG" | grep -qx 'sysupgrade-zte_g7716v6/kernel' || die "tar has no kernel"
 tar -tf "$IMG" | grep -qx 'sysupgrade-zte_g7716v6/root' || die "tar has no root"
-unsquashfs -q -d "$CHK/rootfs" "$CHK/sysupgrade-zte_g7716v6/root" >/dev/null
+# The squashfs carries /dev/console; unsquashfs creates inodes with mknod(2)
+# and bails out ("could not create character device ... not superuser") when it
+# runs unprivileged, leaving a half-extracted tree. Retry with sudo when the
+# runner allows it, and only then fall back to a best-effort extraction.
+ROOTFS_SQ="$CHK/sysupgrade-zte_g7716v6/root"
+extract_rootfs() {
+  if unsquashfs -q -no-progress -d "$CHK/rootfs" "$ROOTFS_SQ" >/dev/null 2>"$CHK/unsquashfs.err"; then
+    return 0
+  fi
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    printf 'note  unsquashfs needs privileges for /dev nodes, retrying under sudo\n'
+    sudo rm -rf -- "$CHK/rootfs"
+    if sudo unsquashfs -q -no-progress -d "$CHK/rootfs" "$ROOTFS_SQ" >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  printf 'note  unsquashfs failed without superuser; retrying with -ignore-errors\n' >&2
+  rm -rf -- "$CHK/rootfs"
+  unsquashfs -q -no-progress -ignore-errors -d "$CHK/rootfs" "$ROOTFS_SQ" >/dev/null 2>&1 || true
+  [ -s "$CHK/rootfs/etc/openwrt_release" ] && [ -d "$CHK/rootfs/usr" ]
+}
+if ! extract_rootfs; then
+  [ -f "$CHK/unsquashfs.err" ] && cat "$CHK/unsquashfs.err" >&2
+  die "could not extract the rootfs squashfs"
+fi
 
 FAIL=0
 need_path() {
@@ -399,6 +423,15 @@ need_path() {
     printf 'ok      /%s\n' "$1"
   else
     printf 'MISSING /%s\n' "$1" >&2
+    # A literal path that moved: print where its basename actually landed.
+    case "$1" in
+      *[*?]*) ;;
+      *)
+        _base="${1##*/}"
+        find "$CHK/rootfs" -name "$_base" -printf '        hint: %p\n' 2>/dev/null \
+          | head -n 5 >&2 || true
+        ;;
+    esac
     FAIL=1
   fi
 }
