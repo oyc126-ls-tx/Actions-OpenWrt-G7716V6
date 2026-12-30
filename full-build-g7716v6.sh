@@ -191,8 +191,11 @@ CONFIG_TARGET_zte_zx279133=y
 CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7716v6=y
 
 # --- real distribution identity: openwrt_release, os-release, image names --
-# VERSION_DIST/VERSION_NUMBER/VERSION_MANUFACTURER live under `if VERSIONOPT`
-# (package/base-files/image-config.in), which defaults to n.
+# IMAGEOPT is emitted by scripts/package-metadata.pl (default n) and gates
+# `menuconfig VERSIONOPT` in package/base-files/image-config.in (default n);
+# VERSION_DIST/VERSION_NUMBER/VERSION_MANUFACTURER live under `if VERSIONOPT`.
+# All three must be set explicitly or defconfig drops VERSION_DIST.
+CONFIG_IMAGEOPT=y
 CONFIG_VERSIONOPT=y
 CONFIG_VERSION_DIST="immortalwrt-Hyfy"
 CONFIG_VERSION_MANUFACTURER="Hyfy"
@@ -270,6 +273,8 @@ log "make defconfig"
 # ---------------------------------------------------------------------------
 REQUIRED_SYMS=(
   'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7716v6=y'
+  'CONFIG_IMAGEOPT=y'
+  'CONFIG_VERSIONOPT=y'
   'CONFIG_VERSION_DIST="immortalwrt-Hyfy"'
   'CONFIG_PACKAGE_kmod-zte-zx279201=y'
   'CONFIG_PACKAGE_zte-fttrd=y'
