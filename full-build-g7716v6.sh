@@ -121,6 +121,14 @@ python3 "$HERE/prepare-g7716v6-xxmesh.py" "$Z" "$X" "$A"
 log "install G7716V6 board DTS + device profile"
 python3 "$HERE/apply-g7716v6-board.py" "$Z"
 
+# Local LuCI package source that is not part of the pinned ZWRT tree.
+# Register it as a src-link feed so `./scripts/feeds install -a` links it into
+# package/feeds/hyfy/ and CONFIG_PACKAGE_luci-app-zx279133-hw survives defconfig.
+log "register local luci-app-zx279133-hw feed"
+mkdir -p -- "$Z/package/hyfy"
+cp -a "$HERE/packages/luci-app-zx279133-hw" "$Z/package/hyfy/luci-app-zx279133-hw"
+printf 'src-link hyfy %s\n' "$Z/package/hyfy" >> "$Z/feeds.conf.default"
+
 PLATFORM="$Z/target/linux/zte/base-files/lib/upgrade/platform.sh"
 [ -f "$PLATFORM" ] || die "missing platform.sh in $Z"
 log "patch platform.sh with the locked G7716V6 branch"
@@ -211,6 +219,7 @@ CONFIG_PACKAGE_kmod-zte-npu-pon=y
 CONFIG_PACKAGE_kmod-zte-direct-ge=y
 CONFIG_PACKAGE_zte-pon-tools=y
 CONFIG_PACKAGE_luci-app-zte-pon=y
+CONFIG_PACKAGE_luci-app-zx279133-hw=y
 
 # --- pinned XXMesh: zmeshd + modules + agent + LuCI, no prplMesh ----------
 CONFIG_PACKAGE_zmeshd=y
@@ -279,6 +288,7 @@ REQUIRED_SYMS=(
   'CONFIG_PACKAGE_kmod-zte-zx279201=y'
   'CONFIG_PACKAGE_zte-fttrd=y'
   'CONFIG_PACKAGE_luci-app-zte-fttr=y'
+  'CONFIG_PACKAGE_luci-app-zx279133-hw=y'
   'CONFIG_PACKAGE_zmeshd=y'
   'CONFIG_PACKAGE_zmeshd-ir=y'
   'CONFIG_PACKAGE_zmesh-ctl=y'
@@ -462,13 +472,19 @@ need_path lib/modules/*/zx279201.ko
 need_path lib/modules/*/spi-zx279133-ssp.ko
 need_path lib/modules/*/npu.ko
 need_path lib/modules/*/ath12k.ko
-need_path etc/zte/UX3326.ini
+  need_path etc/zte/UX3326.ini
+  need_path usr/share/luci/menu.d/luci-app-zx279133-hw.json
+  need_path usr/share/rpcd/ucode/zx279133-hw.uc
+  need_path www/luci-static/resources/view/zx279133-hw/status.js
 if [ "$HYFY_APPS" = "1" ]; then
   need_path usr/bin/mihomo
   need_path usr/bin/maofan-stun
   need_path etc/init.d/hyfy-mihomo
   need_path usr/share/mihomo/ui/index.html
   need_path www/luci-static/maofan
+  need_path www/luci-static/resources/view/maofan/overview.js
+  need_path usr/share/luci/menu.d/zzz-luci-app-maofan.json
+  need_path etc/uci-defaults/99-g7716v6-hyfy-defaults
 fi
 [ "$FAIL" = 0 ] || die "image verification failed"
 

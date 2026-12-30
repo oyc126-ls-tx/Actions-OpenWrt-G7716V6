@@ -8,7 +8,9 @@ uci -q batch <<-EOF
 	commit system
 	set luci.main.lang='zh_cn'
 	set luci.main.mediaurlbase='/luci-static/maofan'
+	set maofan.main.brand_title='G7716V6-Hyfy'
 	commit luci
+	commit maofan
 EOF
 
 # XXMesh is installed but deliberately idle on first boot. The user can

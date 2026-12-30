@@ -129,7 +129,7 @@ jobs:
       - name: Run full source build
         env:
           ALL_KMODS: "${{ inputs.all_kmods && '1' || '0' }}"
-          HYFY_APPS: "${{ inputs.hyfy_apps == false && '0' || '1' }}"
+          HYFY_APPS: "${{ github.event_name == 'workflow_dispatch' && inputs.hyfy_apps == false && '0' || '1' }}"
         run: bash full-build-g7716v6.sh "$WORKDIR"
 
       - name: Verify artifacts
