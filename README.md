@@ -48,13 +48,18 @@ bash full-build-g7716v6.sh /path/to/empty-workdir
 2. `prepare-g7716v6-xxmesh.py` → `apply-g7716v6-board.py` → `patch-g7716v6-platform.py`（写锁分支），`sh -n` 校验后回写 `platform.sh`；
 3. 把 `files/`、MaoFan 三个 IPK、`maofan-stun`、mihomo v1.19.36 与 MetaCubeXD 面板铺进 `target/linux/zte/base-files/`，随镜像进入 rootfs；
 4. `feeds update -a && feeds install -a`（`feeds.conf.default` 四个 feed 均 `^sha` 钉死）；
-5. 写入 `.config` 种子：三行 target + `CONFIG_VERSION_DIST="immortalwrt-Hyfy"` + FTTR/GPON/XXMesh/Wi-Fi/用户态包清单，`make defconfig` 后逐条 `grep -qxF` 门禁，并拒绝任何 `prplmesh`/`zmesh-backhaul`；
+5. 写入 `.config` 种子：三行 target + `CONFIG_IMAGEOPT=y` + `CONFIG_VERSIONOPT=y` + `CONFIG_VERSION_DIST="immortalwrt-Hyfy"` + FTTR/GPON/XXMesh/Wi-Fi/用户态包清单，`make defconfig` 后逐条 `grep -qxF` 门禁，并拒绝任何 `prplmesh`/`zmesh-backhaul` 的实启行；
 6. 在真实树上跑 `check-g7716v6-board.py`、`check-g7716v6-fttr-frontend.py`、`check-g7716v6-mesh-selection.py`；
 7. `make download` → `make -j$JOBS V=s`；
-8. 产物校验：镜像名以 `immortalwrt-hyfy-` 开头、`build_dir` 里存在编译出的 `zx279133-zte-g7716v6.dtb`（>4 KiB）、解包 rootfs 后逐项检查 `DISTRIB_ID='immortalwrt-Hyfy'`、FTTR 三包文件、XXMesh 文件、`zx279201.ko`/`spi-zx279133-ssp.ko`/`npu.ko`/`ath12k.ko`、`etc/zte/UX3326.ini`、mihomo 与面板；结果和 `SHA256SUMS` 落在 `<workdir>/out/`。
+8. 产物校验：镜像名以 `immortalwrt-hyfy-` 开头、`build_dir` 里存在编译出的 `image-zx279133-zte-g7716v6.dtb`（>4 KiB）与 FIT `zte_g7716v6.itb`（含 `config-1`）、用 `sudo unsquashfs`（或 `-ignore-errors` 兜底）解包 rootfs 后逐项检查 `DISTRIB_ID='immortalwrt-Hyfy'`、FTTR 三包文件、XXMesh 文件、`zx279201.ko`/`spi-zx279133-ssp.ko`/`npu.ko`/`ath12k.ko`、`etc/zte/UX3326.ini`、mihomo 与面板；结果和 `SHA256SUMS` 落在 `<workdir>/out/`。
 
-GitHub Actions `G7716V6 Hyfy Full Source Build`（`.github/workflows/build-g7716v6-full.yml`，`workflow_dispatch` + 定向 `push`）执行同一脚本：先用 `rm` 清掉 runner 预装工具链、换掉 swap，再优先选用空间更大的 `/mnt` 卷作为构建目录，`timeout-minutes: 360`，成功上传 `immortalwrt-hyfy-g7716v6-full-<run>`（镜像 + `.config` + 日志尾部），失败也会上传 `g7716v6-full-logs-<run>`（`defconfig/download/build` 日志 gz + 尾部 500 行）。
-发行版名来自 `CONFIG_VERSION_DIST="immortalwrt-Hyfy"`（`include/version.mk`），会写入 `openwrt_release`、`os-release` 与 ZTE 固件头；镜像文件名前缀因 `sanitize` 规则为小写 `immortalwrt-hyfy-`。
+GitHub Actions `G7716V6 Hyfy Full Source Build`（`.github/workflows/build-g7716v6-full.yml`，`workflow_dispatch` + 定向 `push`）执行同一脚本：先用 `rm` 清掉 runner 预装工具链、换掉 swap，再优先选用空间更大的 `/mnt` 卷作为构建目录，`timeout-minutes: 360`，成功上传 `immortalwrt-hyfy-g7716v6-full-<run>`（镜像 + `.config` + `SHA256SUMS` + `firmware-list.txt`），失败也会上传 `g7716v6-full-logs-<run>`（`defconfig/download/build` 日志 gz + 尾部 500 行）。
+发行版名来自 `CONFIG_VERSION_DIST="immortalwrt-Hyfy"`（`include/version.mk`），会写入 `openwrt_release`、`os-release` 与 ZTE 固件头；镜像文件名前缀因 `sanitize` 规则为小写 `immortalwrt-hyfy-`。三级门控链 `IMAGEOPT` → `VERSIONOPT` → `VERSION_DIST` 缺一不可，否则 `make defconfig` 会丢弃发行版名。
+
+**已在 Actions 上真实跑通（run `52683436501` / commit `8bcd67b`，2026-12-30 06:14Z，success）**：
+- 固件 `immortalwrt-hyfy-25.12-snapshot-r0-770b9f0-zte-zx279133-zte_g7716v6-squashfs-sysupgrade.bin`，**38,369,566 B**，sha256 `d46315cd39f5c23913e965c4a84467eeb5a20ef9f420860ca579d7dc04c96795`（与 `SHA256SUMS` 一致）；另产出 `*-initramfs.itb`。
+- DTS 经 `dtc` 编译为 `image-zx279133-zte-g7716v6.dtb`（24,394 B），进入 FIT `zte_g7716v6.itb` 的 `config-1`；内核 `7.3.10`，target `zte/zx279133`，metadata `supported_devices=["zte,g7716v6","zte,zxhn-g7716v6"]`、`"dist": "immortalwrt-Hyfy"`；`/etc/openwrt_release` 中 `DISTRIB_ID='immortalwrt-Hyfy'`、`DISTRIB_DESCRIPTION='immortalwrt-Hyfy 25.12-SNAPSHOT r0-770b9f0'`。
+- 真实装进 rootfs 的 17 项校验全 `ok`：FTTR 三包（`zte-fttrd 1.0.0-r35`、`luci-app-zte-fttr 1.0.0-r13`、`kmod-zte-zx279201`）、XXMesh（`zmeshd`/`zmeshd-ir`/`zmesh-ctl 1.1.0-r10`、`zmesh-agent 1.2.0-r8`、`luci-app-zmesh 1.1.0-r7`）、`libzmeshd_ir.so`、`usr/lib/zmesh/modules/mod_*.so`、`ath12k.ko` / `npu.ko` / `spi-zx279133-ssp.ko`、`etc/zte/UX3326.ini`；`.config` 中 `prplmesh*`、`zmesh-backhaul` 均为未启用。
 
 ## 源码级 XXMesh 准备（不等同于固件已集成）
 
@@ -84,7 +89,7 @@ python apply-g7716v6-board.py <zwrt-checkout> # 复制进固定 checkout（HEAD 
 
 - `check-g7716v6-board.py` 用 `--layout {allkmods,gwrt}` 切换期望分区表；当前默认 `allkmods`，同时交叉比对 `.inspect/g7716v6-allkmods-dtb.clean.txt` 的逐分区 label/offset/size/只读/ubi。
 - `check-g7716v6-fttr-frontend.py` 检查锁定树 `package/zte/luci-app-zte-fttr` 不依赖 ZWRT 自家 `luci.zmesh`：全包只有 `api.js` 一处 `luci.zmesh.get_dashboard`（仅用于补全从光猫名称/地址），且包在 `L.resolveDefault(..., null)` 里，对象不存在时返回 null 继续渲染；rpcd ucode 不碰 zmesh、方法表与 ACL/api.js 一致、三个菜单视图文件齐全。
-- **该 DTS 尚未用 dtc 编译过**（本机无 dtc/cpp），只做过文本级标签、属性、几何检查；首次真实构建时必须让 `KERNEL` 规则（`kernel-bin | gzip | fit gzip .../image-zx279133-zte-g7716v6.dtb`，`DEVICE_DTS_CONFIG := config-1`）编译通过才算验证。
+- **该 DTS 已由真实全量源码构建验证**：`dtc` 编译出 `image-zx279133-zte-g7716v6.dtb`（24,394 B）并进入 FIT `config-1`（run `52683436501`）；但 FTTR 板级接线仍以代码/上游参考为依据，未经示波器或实机确认。
 
 ### 下行 BoB 是 UX3326S（`zte,fttr-bob`，源自原厂备份取证）
 
@@ -99,7 +104,7 @@ python apply-g7716v6-board.py <zwrt-checkout> # 复制进固定 checkout（HEAD 
 
 ## 当前边界（重要）
 
-- 全量构建流水线已就绪（`full-build-g7716v6.sh` + `build-g7716v6-full.yml`），但**尚未在 Actions 上成功跑完过**：DTS 能否被 dtc 编译、`.config` 设备符号与依赖是否如预期，均以首次全量构建的真实日志为准。FTTR 板级接线仍以代码/上游参考为依据，未经示波器或实机确认。
+- 全量构建流水线已在 Actions 上成功跑完（run `52683436501` / `8bcd67b`，17 项 rootfs 校验全过），但这只证明**源码可编译、包与元数据齐备**；**尚未刷机、未 RAM-boot 验收**，FTTR/激光/硬件的实际行为须上机确认。
 - 分区布局仍需你最终裁决：候选默认走 allkmods（`kernel1 48 MiB` 只读 + `kernel2 185 MiB` UBI）；上游用 `kernel 16 MiB + ubi 217 MiB` 并声称已把 `zwrt-uboot` 刷进 `mtd0`。**未获授权，不动 U-Boot、不重建 UBI。**
 - 实际升级入口已加硬性写锁：`zte_g7716v6_do_upgrade()` 直接返回失败，须先完成 RAM 启动验收后才解除。不要手动重建 UBI 或改写分区表。
 - **更正**：上游 `luci-app-zte-fttr` 与 ZWRT `luci.zmesh` 的耦合只有一处可选调用（`get_dashboard`，用于补全 ONU 名称/IP），已用 `L.resolveDefault` 降级；固定树中不存在 `topology_store` 之类 RPC。因此 FTTR 页面在 XXMesh 构建下可独立加载，但「从光猫显示为 Mesh 节点名称/地址」这一增强项会缺失；此结论来自静态检查，尚未在浏览器实测。
