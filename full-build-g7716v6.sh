@@ -167,6 +167,7 @@ if [ "$HYFY_APPS" = "1" ]; then
     rm -rf -- "$tmp"
     printf 'ipk %s\n' "$name"
   done
+  mkdir -p -- "$OVERLAY/usr/bin"
   install -m 0755 -- "$HERE/packages/maofan/maofan-stun-linux-arm64" \
     "$OVERLAY/usr/bin/maofan-stun"
   gzip -dc "$HERE/packages/mihomo/mihomo-linux-arm64-v1.19.36.gz" > "$OVERLAY/usr/bin/mihomo"

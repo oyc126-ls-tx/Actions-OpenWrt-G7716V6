@@ -31,6 +31,7 @@ on:
       - 'patch-g7716v6-platform.py'
       - 'check-g7716v6-*.py'
       - 'files/**'
+      - 'packages/**'
       - '.github/workflows/build-g7716v6-full.yml'
 
 permissions:
