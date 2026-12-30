@@ -323,8 +323,10 @@ done
   die ".config is missing required symbols (see MISSING above)"
 }
 
-if grep -q 'prplmesh' "$Z/.config"; then
-  grep 'prplmesh' "$Z/.config" >&2
+# Only enabled (=y/=m) prplMesh symbols count as a leak; kconfig always emits
+# "# CONFIG_PACKAGE_prplmesh is not set" lines for disabled packages.
+if grep -qE '^CONFIG_PACKAGE_(prplmesh|prplmesh-helper)=[ym]$' "$Z/.config"; then
+  grep -E '^CONFIG_PACKAGE_(prplmesh|prplmesh-helper)=[ym]$' "$Z/.config" >&2
   die "prplMesh leaked into .config"
 fi
 if grep -qxF 'CONFIG_PACKAGE_zmesh-backhaul=y' "$Z/.config"; then
