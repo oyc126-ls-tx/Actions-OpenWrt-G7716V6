@@ -191,6 +191,9 @@ CONFIG_TARGET_zte_zx279133=y
 CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7716v6=y
 
 # --- real distribution identity: openwrt_release, os-release, image names --
+# VERSION_DIST/VERSION_NUMBER/VERSION_MANUFACTURER live under `if VERSIONOPT`
+# (package/base-files/image-config.in), which defaults to n.
+CONFIG_VERSIONOPT=y
 CONFIG_VERSION_DIST="immortalwrt-Hyfy"
 CONFIG_VERSION_MANUFACTURER="Hyfy"
 CONFIG_VERSION_NUMBER="25.12-SNAPSHOT"
