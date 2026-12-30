@@ -11,15 +11,13 @@ uci -q batch <<-EOF
 	commit luci
 EOF
 
-# XXMesh controller: sync the existing Wi-Fi SSID/passphrase so enabling the
-# controller never renames the user's network. Wired backhaul by default.
-CUR_SSID="$(uci -q get wireless.@wifi-iface[0].ssid || true)"
-CUR_KEY="$(uci -q get wireless.@wifi-iface[0].key || true)"
-[ -n "$CUR_SSID" ] && uci -q set zmesh.global.ssid="$CUR_SSID"
-[ -n "$CUR_KEY" ] && uci -q set zmesh.global.passphrase="$CUR_KEY"
-uci -q set zmesh.global.enabled='1'
+# XXMesh is installed but deliberately idle on first boot. The user can
+# choose Controller/Agent and authorize Wi-Fi changes from LuCI.
+# Deliberately does NOT copy the current Wi-Fi SSID/passphrase here.
+uci -q set zmesh.global.enabled='0'
 uci -q set zmesh.global.role='controller'
-uci -q set zmesh.global.backhaul_mode='wired'
+uci -q set zmesh.global.fttr_slave='0'
+uci -q set zmesh.global.auto_adopt_fttr='0'
 uci -q commit zmesh
 
 [ -x /etc/init.d/zmesh-agent ] && /etc/init.d/zmesh-agent disable >/dev/null 2>&1 || true

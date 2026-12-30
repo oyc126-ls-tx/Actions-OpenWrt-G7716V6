@@ -19,7 +19,18 @@ if [ -f "$HERE/base/BASE.sha256" ]; then
   (cd "$HERE/base" && sha256sum -c BASE.sha256)
 fi
 
-rm -rf -- "$WORK"
+# Never erase a caller-supplied directory. Require a fresh build workspace.
+[ "$WORK" != / ] && [ "$WORK" != "$HERE" ] || {
+  echo "Unsafe build directory: $WORK" >&2; exit 1;
+}
+if [ -e "$WORK" ]; then
+  [ -d "$WORK" ] && [ ! -L "$WORK" ] || {
+    echo "Build path must be a real directory: $WORK" >&2; exit 1;
+  }
+  [ -z "$(find "$WORK" -mindepth 1 -maxdepth 1 -print -quit)" ] || {
+    echo "Refusing non-empty build directory: $WORK" >&2; exit 1;
+  }
+fi
 mkdir -p -- "$WORK"
 tar -xf "$BASE" -C "$WORK"
 TDIR="$WORK/sysupgrade-zte_g7716v6"
@@ -126,6 +137,50 @@ if [ -f "$ROOTFS/etc/config/luci" ]; then
   sed -i "s|option mediaurlbase '/luci-static/bootstrap'|option mediaurlbase '/luci-static/maofan'|" "$ROOTFS/etc/config/luci"
   sed -i "s|option lang 'auto'|option lang 'zh_cn'|" "$ROOTFS/etc/config/luci"
 fi
+
+# Stamp actual userspace identity, not just hostname or output filename.
+# Keep release version, revision, target, architecture and kernel ABI unchanged.
+python3 - "$ROOTFS" <<'PY'
+import re
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+identity = 'immortalwrt-Hyfy'
+release = root / 'etc/openwrt_release'
+text = release.read_text(encoding='utf-8')
+if len(re.findall(r'^DISTRIB_ID=', text, re.M)) != 1:
+    raise SystemExit('Expected one DISTRIB_ID in openwrt_release')
+text = re.sub(r'^DISTRIB_ID=.*$', "DISTRIB_ID='" + identity + "'", text, flags=re.M)
+text = re.sub(r"^(DISTRIB_DESCRIPTION=)(['\"]?)(.*)$",
+              lambda m: m[1] + m[2] + re.sub(r'^ImmortalWrt\b', identity, m[3]),
+              text, flags=re.M)
+release.write_text(text, encoding='utf-8')
+osrelease = root / 'etc/os-release'
+# /etc/os-release may point to /usr/lib/os-release inside the target root.
+if osrelease.is_symlink():
+    target = osrelease.readlink()
+    osrelease = (root / str(target).lstrip('/')) if target.is_absolute() else osrelease.parent / target
+    osrelease = osrelease.resolve()
+    if not osrelease.is_relative_to(root.resolve()):
+        raise SystemExit('os-release symlink escapes target root')
+if not osrelease.is_file():
+    raise SystemExit('Missing os-release identity file')
+text = osrelease.read_text(encoding='utf-8')
+for key, value in (('NAME', identity), ('ID', 'immortalwrt-hyfy')):
+    if len(re.findall(r'^' + key + '=', text, re.M)) != 1:
+        raise SystemExit('Expected one ' + key + ' in os-release')
+    text = re.sub(r'^' + key + '=.*$', key + '="' + value + '"', text, flags=re.M)
+text = re.sub(r'^(PRETTY_NAME=)([\'\"]?)(.*)$',
+              lambda m: m[1] + m[2] + re.sub(r'^ImmortalWrt\b', identity, m[3]),
+              text, flags=re.M)
+osrelease.write_text(text, encoding='utf-8')
+banner = root / 'etc/banner'
+if banner.is_file():
+    banner.write_text(banner.read_text(encoding='utf-8').replace('ImmortalWrt', identity), encoding='utf-8')
+assert "DISTRIB_ID='immortalwrt-Hyfy'" in release.read_text(encoding='utf-8')
+assert 'NAME="immortalwrt-Hyfy"' in osrelease.read_text(encoding='utf-8')
+print('Userspace identity stamped; version/revision/target retained')
+PY
 
 # Clean up before repacking
 rm -f "$ROOTFS/usr/bin/qemu-aarch64-static" "$ROOTFS/etc/resolv.conf"
