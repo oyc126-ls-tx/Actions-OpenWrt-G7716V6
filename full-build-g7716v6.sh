@@ -374,10 +374,15 @@ case "$(basename "$IMG")" in
   *) die "image name does not carry the distribution identity: $(basename "$IMG")" ;;
 esac
 
-DTB="$(find "$Z/build_dir" -maxdepth 8 -type f -name 'zx279133-zte-g7716v6.dtb' 2>/dev/null | head -n1)"
+# OpenWrt image builder names the compiled DTB "image-<dts>.dtb" and feeds it
+# to mkits.sh for the FIT; the raw kernel build also emits "<dts>.dtb".
+DTB="$(find "$Z/build_dir" -maxdepth 8 -type f \( -name 'image-zx279133-zte-g7716v6.dtb' -o -name 'zx279133-zte-g7716v6.dtb' \) 2>/dev/null | head -n1)"
 [ -n "$DTB" ] || die "DTS was not compiled to zx279133-zte-g7716v6.dtb"
 printf 'dtb   %s (%s bytes)\n' "$DTB" "$(stat -c %s "$DTB")"
 [ "$(stat -c %s "$DTB")" -gt 4096 ] || die "compiled DTB looks truncated"
+ITB="$Z/build_dir/target-aarch64_cortex-a53_musl/linux-zte_zx279133/zte_g7716v6.itb"
+[ -f "$ITB" ] || die "FIT image zte_g7716v6.itb not built"
+grep -aq 'config-1' "$ITB" || die "FIT image has no config-1 node"
 
 rm -rf -- "$CHK"
 mkdir -p -- "$CHK/rootfs"
