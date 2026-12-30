@@ -63,7 +63,14 @@ GitHub Actions `G7716V6 Hyfy Full Source Build`（`.github/workflows/build-g7716
 
 **run6 的已知缺陷（该镜像不作为交付）**：run `52683436501` 的 GitHub Actions `push` 事件中，`HYFY_APPS: "${{ inputs.hyfy_apps == false && '0' || '1' }}"` 被误求值为 `0`，导致 `=== Hyfy userspace overlay skipped (HYFY_APPS=0)`。因此 run6 固件**不含** MaoFan 主题、MaoFan「主页」（`admin/dashboard` → `maofan/overview`）、硬件信息页（`admin/status/zx279133-hw`）、`99-g7716v6-hyfy-defaults` 与 `G7716V6-Hyfy` 品牌/hostname；LuCI 左上角显示的是 ZWRT 默认 hostname，并非发行版变成了 ZWRT（`/etc/openwrt_release` 与 metadata 仍是 `immortalwrt-Hyfy`）。
 
-**修复与后续构建**：commit `9113e6e` 把 workflow 改为 `HYFY_APPS: "${{ github.event_name == 'workflow_dispatch' && inputs.hyfy_apps == false && '0' || '1' }}"`，将 `luci-app-zx279133-hw` 作为本地 `src-link hyfy` feed 纳入源码编译并开启 `CONFIG_PACKAGE_luci-app-zx279133-hw=y`，在 `99-g7716v6-hyfy-defaults` 中同时设置 `system.@system[0].hostname='G7716V6-Hyfy'` 与 `maofan.main.brand_title='G7716V6-Hyfy'`，并扩充 verify 检查 MaoFan 主页与硬件信息页。run7（`52710600497`）确认 `HYFY_APPS: 1`，但在 overlay 阶段因 `base-files/usr/bin` 不存在而失败；commit `f7f68d8` 补 `mkdir -p -- "$OVERLAY/usr/bin"` 并把 `packages/**` 加入 push paths，run8（`52711269515`）构建中。
+**修复与后续构建**：commit `9113e6e` 把 workflow 改为 `HYFY_APPS: "${{ github.event_name == 'workflow_dispatch' && inputs.hyfy_apps == false && '0' || '1' }}"`，将 `luci-app-zx279133-hw` 作为本地 `src-link hyfy` feed 纳入源码编译并开启 `CONFIG_PACKAGE_luci-app-zx279133-hw=y`，在 `99-g7716v6-hyfy-defaults` 中同时设置 `system.@system[0].hostname='G7716V6-Hyfy'` 与 `maofan.main.brand_title='G7716V6-Hyfy'`，并扩充 verify 检查 MaoFan 主页与硬件信息页。run7（`52710600497`）确认 `HYFY_APPS: 1`，但在 overlay 阶段因 `base-files/usr/bin` 不存在而失败；commit `f7f68d8` 补 `mkdir -p -- "$OVERLAY/usr/bin"` 并把 `packages/**` 加入 push paths。
+
+**当前交付构建（run `52711269515` / commit `65f6eee`，2026-12-30 08:24Z→09:49Z，约 86 min，success）**：
+- 固件 `immortalwrt-hyfy-25.12-snapshot-r0-770b9f0-zte-zx279133-zte_g7716v6-squashfs-sysupgrade.bin`，**58,419,486 B**，sha256 `117a827985bdc80cb9403b00562f2fca521330ce5cead252ea95ea597e2b051d`（与 `SHA256SUMS` 一致）；另产出 `*-initramfs.itb`。
+- `HYFY_APPS: 1`；`.config` 中 `CONFIG_IMAGEOPT=y`、`CONFIG_VERSIONOPT=y`、`CONFIG_VERSION_DIST="immortalwrt-Hyfy"`、`CONFIG_PACKAGE_luci-app-zx279133-hw=y` 全在，`prplmesh*` / `zmesh-backhaul` 均未启用。
+- DTB `image-zx279133-zte-g7716v6.dtb`（24,394 B），FIT、内核 `7.3.10`、`/etc/openwrt_release` `DISTRIB_ID='immortalwrt-Hyfy'`、metadata `"dist":"immortalwrt-Hyfy"` 均一致。
+- 28 项 rootfs 校验全 `ok`：run6 的 17 项 + 硬件信息页（`usr/share/luci/menu.d/luci-app-zx279133-hw.json`、`usr/share/rpcd/ucode/zx279133-hw.uc`、`www/luci-static/resources/view/zx279133-hw/status.js`，构建日志显示 `luci-app-zx279133-hw (1.1.0-r1)` 与 `luci-i18n-zx279133-hw-zh-cn` 已安装）+ Hyfy overlay（`usr/bin/mihomo`、`usr/bin/maofan-stun`、`etc/init.d/hyfy-mihomo`、`usr/share/mihomo/ui/index.html`、`www/luci-static/maofan`、`www/luci-static/resources/view/maofan/overview.js`、`usr/share/luci/menu.d/zzz-luci-app-maofan.json`、`etc/uci-defaults/99-g7716v6-hyfy-defaults`）。
+- 默认品牌：`99-g7716v6-hyfy-defaults` 同时设 `system.@system[0].hostname='G7716V6-Hyfy'` 与 `maofan.main.brand_title='G7716V6-Hyfy'`，并把 `luci.main.mediaurlbase` 设为 `/luci-static/maofan`；MaoFan 主题注册 `luci.themes.Maofan=/luci-static/maofan`。因此左上角不再显示 `ZWRT`，MaoFan「主页」与硬件信息页均恢复。
 
 ## 源码级 XXMesh 准备（不等同于固件已集成）
 
@@ -108,7 +115,7 @@ python apply-g7716v6-board.py <zwrt-checkout> # 复制进固定 checkout（HEAD 
 
 ## 当前边界（重要）
 
-- 全量构建流水线已在 Actions 上成功跑完（run `52683436501` / `8bcd67b`，17 项 rootfs 校验全过），但这只证明**源码可编译、包与元数据齐备**；**尚未刷机、未 RAM-boot 验收**，FTTR/激光/硬件的实际行为须上机确认。
+- 全量构建流水线已在 Actions 上成功跑完（当前交付 run `52711269515` / `65f6eee`，28 项 rootfs 校验全过，含 MaoFan 主页、硬件信息页与 Hyfy overlay），但这只证明**源码可编译、包与元数据齐备**；**尚未刷机、未 RAM-boot 验收**，FTTR/激光/硬件的实际行为须上机确认。
 - 分区布局仍需你最终裁决：候选默认走 allkmods（`kernel1 48 MiB` 只读 + `kernel2 185 MiB` UBI）；上游用 `kernel 16 MiB + ubi 217 MiB` 并声称已把 `zwrt-uboot` 刷进 `mtd0`。**未获授权，不动 U-Boot、不重建 UBI。**
 - 实际升级入口已加硬性写锁：`zte_g7716v6_do_upgrade()` 直接返回失败，须先完成 RAM 启动验收后才解除。不要手动重建 UBI 或改写分区表。
 - **更正**：上游 `luci-app-zte-fttr` 与 ZWRT `luci.zmesh` 的耦合只有一处可选调用（`get_dashboard`，用于补全 ONU 名称/IP），已用 `L.resolveDefault` 降级；固定树中不存在 `topology_store` 之类 RPC。因此 FTTR 页面在 XXMesh 构建下可独立加载，但「从光猫显示为 Mesh 节点名称/地址」这一增强项会缺失；此结论来自静态检查，尚未在浏览器实测。
