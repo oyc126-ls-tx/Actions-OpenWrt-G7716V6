@@ -26,8 +26,16 @@ uci -q commit zmesh
 [ -x /etc/init.d/zmeshd ] && /etc/init.d/zmeshd enable >/dev/null 2>&1 || true
 
 # IPTV / multicast are standby only: installed, never auto-enabled.
+# The iptv service keeps its rc.d link because /etc/config/iptv ships
+# "option enabled '0'" and /usr/libexec/iptv-apply no-ops until LuCI turns it on;
+# the multicast daemons are switched off at boot as well.
 [ -x /etc/init.d/igmpproxy ] && /etc/init.d/igmpproxy disable >/dev/null 2>&1 || true
 [ -x /etc/init.d/udpxy ] && /etc/init.d/udpxy disable >/dev/null 2>&1 || true
+[ -x /etc/init.d/omcproxy ] && /etc/init.d/omcproxy disable >/dev/null 2>&1 || true
+
+# PON operator handling is owned by luci-app-pon / airoha-pond: OAM profile
+# (IEEE 802.3ah vs IEEE 802.3ah + CTC), Operator ID, LOID/password and OMCC
+# version live in "etc/config/pon" and are left at the base defaults.
 
 # Enable local management services installed by Hyfy.
 [ -x /etc/init.d/ttyd ] && /etc/init.d/ttyd enable >/dev/null 2>&1 || true

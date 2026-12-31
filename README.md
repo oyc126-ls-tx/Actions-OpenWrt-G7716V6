@@ -5,11 +5,43 @@
 ## 基线（二进制增量，不动内核与驱动）
 
 - 固定基线：`base/zte_g7716v6-allkmods-sysupgrade.bin`
-  - ImmortalWrt SNAPSHOT `r44174+1-4f0f60faef`，Linux 6.18.66，`zx279133/generic`，apk 包管理
-  - 216 个基础包，含 `kmod-ath12k` + QCN9274 固件、`luci-app-zx279133-hw`（硬件信息页）、94 个内核模块、Airoha PON、USB/文件系统
+  - ImmortalWrt SNAPSHOT `r44179-6e7296e07c`，Linux `6.18.66~8e5bc642ad67469d5d578d03f602cd13-r1`，`zx279133/generic`，apk 包管理
+  - sha256 `b3d432fd8862ce5c3fb7ab3a7134cba37c62e35f316a9ec35c5c5afde99ae2a4`（`base/BASE.sha256`）
+  - 217 个基础包（world），含 `kmod-ath12k` + QCN9274 固件、`luci-app-zx279133-hw`（硬件信息页）、Airoha PON、**IPTV 四件套**（`luci-app-iptv`、`luci-app-udpxy`、`luci-app-omcproxy`、`igmpproxy`）、USB/文件系统
   - FIT 内核（`sysupgrade-zte_g7716v6/kernel`）与 `CONTROL` 原样保留；只扩展 squashfs rootfs
 - 基线 DTB 分区：`u-boot`、`others`、`parameter tags`、`wlan`、`usercfg` 只读；`middle` 不带只读属性（本构建不写入）。`kernel1` **48 MiB** @`0x1700000` 只读，`kernel2` UBI **185 MiB** @`0x4700000` 可写。保留逐机 Wi-Fi/光口校准，不把 BootWeb 视为绝对防砖保证。
 - 与设备当前 GWRT 7.4.0 的 `ubi` @`0x2700000`（217 MiB）不同；切换时须在 BootWeb 重建 UBI，原厂 11 分区备份可兜底
+
+## 本次更新：2.5G / PON 运营商 / IPTV
+
+三项都由新基线承担，构建脚本只做门禁（`verify-g7716v6-hyfy.py`），不改内核、不改 DTB。
+
+### 1. 2.5G（lan1）修复
+
+- 新基线内核重新编译：FIT 内 `kernel-1` 7,007,036 B / sha256 `b59cab97…`（旧 7,009,171 B / `955ce899…`）；`fdt-1` 仍 12,503 B / sha256 `7ba6151a…`，**两版 DTB 逐字节相同**
+- 2.5G 不再挂在 ZX279201 交换芯片上，而是 SoC MAC 直连：`lan1` 为 `phy-mode = "2500base-x"`、`zte,is-xmac`、`zte,np-port = 5`、`zte,mac-id = 0`、`zte,miniolt-tpid = 0x0703`，PHY 走 `mdio1/ethernet-phy@1`（`ethernet-phy-ieee802.3-c22`，不再是 C45）
+- GE 口同步为 `lan2`↔np-port 4/mac-id 3（`gephy3`）、`lan3`↔3/2（`gephy2`）、`lan4`↔2/1（`gephy1`），全部 `gmii`
+- 复位由 `&eth phy-reset-gpios = <&gpio0 16>`、`chip201-reset-gpios = <&gpio0 35>` 统一管理，`mdio1` 不再单独持 `reset-gpios`
+- `board-allkmods/zx279133-g7716v6.dts` 是你这次给的板级源码（`#include "zx279133.dtsi"` 风格，8,724 B）。它与基线 DTB 属同一套绑定，但我们**不自己编译**它：DTB 由基线内核提供，`0xzz` 上的 `&gpio0 zte,pinmux-init` 第 5 值是 `0x00000f25`（DTS 写 `0x00000f05`），以基线 DTB 为准
+
+### 2. PON 运营商分开
+
+- `usr/sbin/airoha-pond` 升级到 0.3.0（217,195 B，旧 477,619 B），`usr/sbin/ponctl` 精简到 90,193 B（旧 321,947 B）
+- OMCI 与 EPON OAM 两条注册栈彻底分开：`operator = ctc|ieee`、`ctc_version`/`ctc_versions`/`ctc_oui`、`OMCI CTC LOID authentication`、`ieee-oam` 各自独立状态机，日志与 `ponctl status --json` 分开上报
+- `luci-app-pon` 配置页分 Authentication / ONU identity / Compatibility 三页：OMCI 段（`LOID`、`LOID padding`、`LOID password` 仅 `operator=ctc` 可见、`Operator ID`、`OMCC version` 0x86/0xa0…、`Disable enhanced security`、`Alloc-ID wait timeout`）与 EPON 段（`OAM profile` = IEEE 802.3ah / IEEE 802.3ah + CTC、`LOID`、`loid_password`）互不干扰
+- 新增 PON 光模块状态面板 `view/status/include/26_pon.js`（读 `ponctl --device ponX status --json`：Line mode / Line state / ONU state / 收发功率 / 模块温度）
+- `etc/config/pon` 沿用旧值（`operator 'ctc'`、`ctc_oui '111111'`、`ctc_versions '21 30'`、`loid_padding 'leading'`、`ge_ports '1'`），**不预置任何运营商模板**：电信/联通/移动差异通过界面上 OAM profile + LOID/密码 + OMCC 版本选
+
+### 3. IPTV
+
+- `apk world` 新增 9 项：`luci-app-iptv`、`luci-app-udpxy`、`luci-app-omcproxy`、`luci-i18n-iptv-zh-cn`、`luci-i18n-udpxy-zh-cn`、`luci-i18n-omcproxy-zh-cn`、`udpxy`、`omcproxy`、`igmpproxy`
+- 菜单 `admin/network/iptv`（IPTV 专用口 / 上行设备默认 `pon0` / 业务 VLAN / 组播 VLAN / IGMP 上行 VLAN / 机顶盒独占口），`/usr/libexec/iptv-apply` 校验 ifname 与 VLAN 1–4094 后生成 `/etc/iptv.nft`，并把该口从 `br-lan` 及各接口/桥 VLAN 上摘除
+- `udpxy`（端口 4022）、`omcproxy`（wan 上联 / lan 下联）、`igmpproxy`（wan 上联 / lan 下联，`altnet 0.0.0.0/0`）全部默认关闭；Hyfy 首次启动脚本额外关掉 `udpxy`/`omcproxy`/`igmpproxy` 的 rc.d 链接，`iptv` 服务保留自启但被 `enabled '0'` 挡住
+
+### 新基线相对上一版的回归（已知）
+
+- 移除 `kmod-nf-conntrack-netlink`、`libnetfilter-conntrack3`、`libnfnetlink0`、`libnettle8`、`libgmp10` 与 `/sbin/devmem` 链接；因此**不安装依赖 conntrack-netlink 的工具**（`conntrack`、部分 PassWall 组件），本构建的包清单里也没有这类依赖
+- 95 个内核模块全部重新编译（哈希变化），内核包名变为 `6.18.66~8e5bc642ad67469d5d578d03f602cd13-r1`；构建脚本仍用「kernel/kmod 包集合前后必须一致」的断言兜底
 
 ## 新增服务
 
@@ -17,7 +49,7 @@
 |---|---|
 | 组网 | **XXMesh**（`xxxpush/xxmesh` 1.1.0-r10 + `xxmesh-agent` 1.2.0-r8）：`zmeshd`、`zmeshd-ir`（全协议模块）、`zmesh-ctl`、`luci-app-zmesh` 中文界面。默认 **Mesh 关闭**、`auto_adopt_fttr=0`，不复制现有 Wi-Fi SSID/密钥、不强制有线回程；角色与配网需在界面中手动开启 |
 | 主题 | MaoFan v1.3.4（`luci-theme-maofan`、`luci-app-maofan`、`maofan-data`、`maofan-stun`），默认启用 |
-| IPTV/组播备用 | `igmpproxy`、`udpxy`，**默认关闭**，不改动现有网络 |
+| IPTV/组播备用 | `luci-app-iptv`（IPTV 专用口 + 业务/组播/IGMP VLAN 桥接，`/usr/libexec/iptv-apply` 生成 `/etc/iptv.nft`）、`udpxy`+LuCI、`omcproxy`+LuCI、`igmpproxy`，含中文包。`/etc/config/iptv` 默认 `enabled '0'`、`uplink 'pon0'`、`lan_port`/VLAN 全空，**默认关闭**，开机不改动现有网络 |
 | NAS/USB | Samba4 + LuCI、autosamba、block-mount（内核已自带 ext4/exfat/ntfs3/vfat/UAS） |
 | 订阅代理 | mihomo v1.19.36 + 固定 MetaCubeXD 静态面板 + LuCI 配置页。开机待命，填 HTTPS Clash YAML 订阅后下载并校验；仅公网 IPv4 TCP REDIRECT，IPv6/UDP/QUIC 直连，DNS 维持原设置。仅导入节点，不导入远程 DNS/监听端口/规则；默认公网 TCP 走所选节点。 |
 | 管理/工具 | ttyd、htop、nano、tcpdump、bash、curl、apk 包管理器 |

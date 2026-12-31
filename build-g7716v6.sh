@@ -3,6 +3,15 @@
 # Build G7716V6 Hyfy on top of the pinned zte_g7716v6-allkmods-sysupgrade.bin.
 # The kernel FIT (DTB + drivers) and sysupgrade CONTROL are kept byte-identical;
 # only the squashfs rootfs is extended with Hyfy services.
+#
+# Pinned base: ImmortalWrt SNAPSHOT r44179-6e7296e07c, kernel 6.18.66~8e5bc642.
+# That base already carries the three things this update is about, and we only
+# gate them so a regression cannot slip through:
+#   * 2.5G fix      - lan1 stays a SoC 2500base-x xMAC port (np-port 5, mac-id 0,
+#                     miniolt-tpid 0x0703) with phy_2p5g on mdio1 as a C22 PHY;
+#   * PON operators - new airoha-pond 0.3.0 (CTC LOID / IEEE 802.3ah split) and
+#                     luci-app-pon with OMCI + EPON per-operator sections;
+#   * IPTV          - luci-app-iptv + udpxy + omcproxy + igmpproxy, shipped off.
 set -euo pipefail
 [ "$#" -eq 1 ] || { echo "Usage: $0 <workdir>" >&2; exit 2; }
 HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -59,7 +68,10 @@ REQUIRED_PKGS=(
   autosamba block-mount
   luci-app-ttyd luci-i18n-ttyd-zh-cn
   htop nano tcpdump bash curl
-  igmpproxy udpxy
+  igmpproxy udpxy omcproxy
+  luci-app-iptv luci-i18n-iptv-zh-cn
+  luci-app-udpxy luci-i18n-udpxy-zh-cn
+  luci-app-omcproxy luci-i18n-omcproxy-zh-cn
   luci-app-package-manager
 )
 OPTIONAL_PKGS=(
@@ -181,6 +193,11 @@ assert "DISTRIB_ID='immortalwrt-Hyfy'" in release.read_text(encoding='utf-8')
 assert 'NAME="immortalwrt-Hyfy"' in osrelease.read_text(encoding='utf-8')
 print('Userspace identity stamped; version/revision/target retained')
 PY
+
+# Gate the three update items (2.5G DTB, PON operator split, IPTV stack) plus
+# the Hyfy identity/XXMesh/MaoFan layer before anything is repacked.
+echo "[verify] rootfs + kernel FIT gate"
+python3 "$HERE/verify-g7716v6-hyfy.py" "$ROOTFS" "$TDIR/kernel"
 
 # Clean up before repacking
 rm -f "$ROOTFS/usr/bin/qemu-aarch64-static" "$ROOTFS/etc/resolv.conf"
