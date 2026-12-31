@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -43,3 +43,19 @@ jobs:
           name: immortalwrt-Hyfy-G7716V6-${{ github.run_number }}
           path: output/
           if-no-files-found: error
+
+      # Artifacts expire after 90 days and need an authenticated token to
+      # download, so also attach the image to a release for a plain public
+      # download link. Non-fatal: the build result above already succeeded.
+      - name: Attach image to release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="g7716v6-hyfy-run${{ github.run_number }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --title "G7716V6 Hyfy run ${{ github.run_number }} (${{ github.sha }})" \
+              --notes "immortalwrt-Hyfy for ZTE ZXHN G7716V6, base r44179-6e7296e07c, commit ${{ github.sha }}."
+          fi
+          gh release upload "$tag" output/*.bin output/*.sha256 --clobber
