@@ -185,6 +185,15 @@ for key, value in (('NAME', identity), ('ID', 'immortalwrt-hyfy')):
 text = re.sub(r'^(PRETTY_NAME=)([\'\"]?)(.*)$',
               lambda m: m[1] + m[2] + re.sub(r'^ImmortalWrt\b', identity, m[3]),
               text, flags=re.M)
+# rpcd's `system board` (and therefore LuCI's "Firmware Version" / MaoFan brand)
+# takes release.description from OPENWRT_RELEASE here, not from
+# DISTRIB_DESCRIPTION in /etc/openwrt_release. Leaving it as "ImmortalWrt ..."
+# makes LuCI show the bare upstream name even though DISTRIB_ID is patched.
+if len(re.findall(r'^OPENWRT_RELEASE=', text, re.M)) != 1:
+    raise SystemExit('Expected one OPENWRT_RELEASE in os-release')
+text = re.sub(r'^(OPENWRT_RELEASE=)([\'\"]?)(.*)$',
+              lambda m: m[1] + m[2] + re.sub(r'^ImmortalWrt\b', identity, m[3]),
+              text, flags=re.M)
 osrelease.write_text(text, encoding='utf-8')
 banner = root / 'etc/banner'
 if banner.is_file():

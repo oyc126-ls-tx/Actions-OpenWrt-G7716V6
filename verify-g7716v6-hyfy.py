@@ -87,6 +87,10 @@ def main():
           'openwrt_release carries immortalwrt-Hyfy')
     check('NAME="immortalwrt-Hyfy"' in read(root / 'usr/lib/os-release'),
           'os-release NAME is immortalwrt-Hyfy')
+    check('OPENWRT_RELEASE="immortalwrt-Hyfy ' in read(root / 'usr/lib/os-release'),
+          'os-release OPENWRT_RELEASE carries immortalwrt-Hyfy (LuCI firmware version)')
+    check("DISTRIB_DESCRIPTION='immortalwrt-Hyfy " in read(root / 'etc/openwrt_release'),
+          'openwrt_release DISTRIB_DESCRIPTION carries immortalwrt-Hyfy')
 
     # ------------------------------------------------------------ XXMesh kept
     db = read(root / 'lib/apk/db/installed')
