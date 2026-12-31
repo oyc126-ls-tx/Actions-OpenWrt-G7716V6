@@ -230,6 +230,58 @@ mkdir -p "$OUT"
 IMG="$OUT/immortalwrt-Hyfy-zte_zx279133-zte_g7716v6-squashfs-sysupgrade.bin"
 rm -f "$IMG"
 tar -cf "$IMG" -C "$WORK" sysupgrade-zte_g7716v6
+
+# `tar -cf` writes a fresh archive and drops the fwtool metadata trailer that the
+# pinned base image carries after its tar end. r44179 platform.sh sets
+# REQUIRE_IMAGE_METADATA=1, so fwtool_check_image() would reject a repacked image
+# without it ("Image metadata not present"). Copy the base trailer verbatim
+# (8 zero pad bytes + metadata JSON + "\nFWx0" + 12-byte trailer whose big-endian
+# size field counts the whole block) so that supported_devices, compat_version
+# and the trailer checksum stay exactly as the upstream build wrote them.
+python3 - "$BASE" "$IMG" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+base = Path(sys.argv[1]).read_bytes()
+img_path = Path(sys.argv[2])
+img = img_path.read_bytes()
+
+magic_at = base.rfind(b'\nFWx0')
+if magic_at < 0:
+    raise SystemExit('Base image has no fwtool metadata trailer')
+version_at = base.rfind(b'metadata_version', 0, magic_at)
+start = base.rfind(b'{', 0, version_at) if version_at > 0 else -1
+if start < 8:
+    raise SystemExit('Base fwtool metadata block not found')
+# The trailer size field (last 2 bytes, big-endian) spans the zero pad too.
+block = base[start - 8:]
+json_part = block.split(b'\nFWx0', 1)[0].lstrip(b'\x00')
+meta = json.loads(json_part.decode('utf-8'))
+if 'zte,g7716v6' not in meta.get('supported_devices', []):
+    raise SystemExit('Base metadata does not list zte,g7716v6: %r' % (meta.get('supported_devices'),))
+if meta.get('compat_version') != '1.0':
+    raise SystemExit('Unexpected compat_version in base metadata: %r' % (meta.get('compat_version'),))
+if base[start - 8:start] != b'\x00' * 8:
+    raise SystemExit('Base metadata is not preceded by 8 zero pad bytes')
+if int.from_bytes(block[-2:], 'big') != len(block):
+    raise SystemExit('Base trailer size field does not match metadata block length')
+if len(img) % 512:
+    raise SystemExit('Repacked tar is not 512-byte aligned: %d bytes' % len(img))
+if b'metadata_version' in img[-1024:] or b'\nFWx0' in img[-32:]:
+    raise SystemExit('Repacked image unexpectedly already carries fwtool metadata')
+
+img_path.write_bytes(img + block)
+
+out = img_path.read_bytes()
+if len(out) != len(img) + len(block) or out[-len(block):] != block:
+    raise SystemExit('Metadata block was not appended verbatim')
+if out.rfind(b'\nFWx0') != len(out) - 17:
+    raise SystemExit('Metadata trailer is not at EOF')
+print('fwtool metadata restored: %d bytes, json=%d, supported_devices=%s, compat=%s'
+      % (len(block), len(json_part), meta['supported_devices'], meta['compat_version']))
+PY
+
 (cd "$OUT" && sha256sum "$(basename "$IMG")" > "$(basename "$IMG").sha256")
 echo "Built: $IMG ($(stat -c %s "$IMG") bytes)"
 (cd "$OUT" && sha256sum -c "$(basename "$IMG").sha256")
