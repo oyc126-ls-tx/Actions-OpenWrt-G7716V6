@@ -504,6 +504,15 @@
 	pon_port: pon {
 		compatible = "zte,zx279133-pon";
 		interrupts = <GIC_SPI 6 IRQ_TYPE_LEVEL_HIGH>;
+		/*
+		 * Claim SoC pin p2-2 (gpio1.15) as pon_ben so PON TX is TDMA
+		 * burst-gated by the MAC; otherwise the pin could stay in GPIO
+		 * mode and leave TX either dark or continuous (rogue ONU), the
+		 * exact failure documented on G7715V5. txp-gpios below is the
+		 * separate BOSA TX_SD pad on gpio2.2 (SoC pin p2-5).
+		 */
+		pinctrl-names = "default";
+		pinctrl-0 = <&pon_ben_pins>;
 		txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
 		xgpon-apd-gpios = <&gpio2 4 GPIO_ACTIVE_HIGH>;
 		zte,defer-tx-until-configured;
