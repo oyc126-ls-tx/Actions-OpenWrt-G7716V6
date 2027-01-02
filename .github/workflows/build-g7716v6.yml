@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'build-g7716v6.sh'
+      - 'verify-g7716v6-hyfy.py'
       - 'base/**'
       - 'packages/**'
       - 'files/**'

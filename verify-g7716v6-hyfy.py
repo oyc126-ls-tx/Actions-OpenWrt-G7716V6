@@ -189,16 +189,26 @@ def main():
     # ------------------------------------------------- FTTR optical TX window
     # patch-g7716v6-fttr.py annotates the master gateway's 1490nm downstream
     # TX reading with its -3 .. +2 dBm window and marks the burst-RSSI stub.
-    fttr_view = root / 'www/luci-static/resources/view/zte-fttr'
-    fttr_api = read(root / 'www/luci-static/resources/zte-fttr/api.js')
-    fttr_ov = read(fttr_view / 'overview.js')
-    fttr_opt = read(fttr_view / 'optical.js')
-    check('oltTxTone' in fttr_api and 'oltTxRange' in fttr_api,
-          'FTTR api.js ships the 1490nm TX window helper')
-    check('oltTxTone' in fttr_ov and 'oltTxRange' in fttr_ov,
-          'FTTR overview annotates the 1490nm downstream TX reading')
-    check('oltTxTone' in fttr_opt and '占位实现' in fttr_opt,
-          'FTTR optical page annotates TX window and the burst-RSSI stub')
+    # Only gate the annotations when the rootfs really ships the FTTR frontend:
+    # the pinned allkmods base repacked by build-g7716v6.sh predates ZWRT's
+    # luci-app-zte-fttr package and carries no FTTR pages at all, while the
+    # full source build (full-build-g7716v6.sh) patches them and already
+    # asserts www/luci-static/resources/zte-fttr/api.js exists via need_path.
+    fttr_api_path = root / 'www/luci-static/resources/zte-fttr/api.js'
+    if fttr_api_path.is_file():
+        fttr_view = root / 'www/luci-static/resources/view/zte-fttr'
+        fttr_api = read(fttr_api_path)
+        fttr_ov = read(fttr_view / 'overview.js')
+        fttr_opt = read(fttr_view / 'optical.js')
+        check('oltTxTone' in fttr_api and 'oltTxRange' in fttr_api,
+              'FTTR api.js ships the 1490nm TX window helper')
+        check('oltTxTone' in fttr_ov and 'oltTxRange' in fttr_ov,
+              'FTTR overview annotates the 1490nm downstream TX reading')
+        check('oltTxTone' in fttr_opt and '占位实现' in fttr_opt,
+              'FTTR optical page annotates TX window and the burst-RSSI stub')
+    else:
+        print('skip FTTR 1490nm TX window hints: rootfs ships no '
+              'luci-app-zte-fttr frontend (pinned upstream base)')
 
     # ---------------------------------------------------------- kernel identity
     for kind, path, name, val in fdt_tokens(fit):
