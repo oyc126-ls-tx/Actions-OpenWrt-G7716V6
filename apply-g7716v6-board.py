@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PINNED_ZWRT = "770b9f0ccf82e83901a3110f8c9611e4d631b44c"
+PINNED_ZWRT = "7881a42bb6e71e46e6e44636008aa8ec60dc94bf"
 DTS_DIR = Path("target/linux/zte/files/arch/arm64/boot/dts/zte")
 MK_DIR = Path("target/linux/zte/image/boards/community")
 PAIRS = (

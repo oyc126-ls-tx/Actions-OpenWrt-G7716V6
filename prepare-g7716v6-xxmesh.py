@@ -13,7 +13,7 @@ import tempfile
 
 XXMESH_SHA = "dfa7abb8bd021463d7dbf68a1e1638ce18e42a71"
 AGENT_SHA = "a5181cd4c22c9b7c99aff51b7a6cb4f208ca4377"
-ZWRT_SHA = "770b9f0ccf82e83901a3110f8c9611e4d631b44c"
+ZWRT_SHA = "7881a42bb6e71e46e6e44636008aa8ec60dc94bf"
 
 
 def git(root, *args):
