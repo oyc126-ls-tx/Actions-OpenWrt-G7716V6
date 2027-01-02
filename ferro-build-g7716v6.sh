@@ -18,7 +18,8 @@
 # Environment:
 #   JOBS       parallel make jobs                        (default: nproc, capped 4)
 #   DL_CACHE   shared download cache, symlinked to dl/    (optional)
-#   BUILD_ID   ZWRT_BUILD_ID passed to make              (default: g7716v6-ferroos)
+#   BUILD_ID   ZWRT_BUILD_ID stamped into /etc/zwrt_build; must be a full
+#              40-hex commit id          (default: git HEAD of this repository)
 set -euo pipefail
 
 usage() {
@@ -29,7 +30,7 @@ Source only: no flashing, no U-Boot work, no UBI rebuild, no device access.
 
 Usage: ferro-build-g7716v6.sh <workdir>
 
-Env: JOBS (nproc, max 4) | DL_CACHE (optional) | BUILD_ID
+Env: JOBS (nproc, max 4) | DL_CACHE (optional) | BUILD_ID (40-hex commit id)
 EOF
 }
 
@@ -42,7 +43,7 @@ FERRO_SHA="${FERRO_SHA:-0bf1e1fb108f4166c3315ea330f37bc7189b39a1}"
 DEFCONFIG_REL="configs/ferroos-g7716v6.defconfig"
 JOBS="${JOBS:-$(nproc)}"
 DL_CACHE="${DL_CACHE:-}"
-BUILD_ID="${BUILD_ID:-g7716v6-ferroos}"
+BUILD_ID="${BUILD_ID:-}"
 
 SRC="$WORK/src/ferroos"
 OUT="$WORK/out"
@@ -54,6 +55,15 @@ need_tool() { command -v "$1" >/dev/null 2>&1 || die "missing host tool: $1"; }
 for tool in git node python3 sha256sum realpath make gcc go; do
   need_tool "$tool"
 done
+
+# zte-core/Makefile validates ZWRT_BUILD_ID against ^[0-9a-f]{40}$ and stamps
+# it into /etc/zwrt_build (consumed by zte-ota / ferro-upgrade). Anything else
+# aborts the package install step, so fall back to this repository's HEAD.
+[[ "$BUILD_ID" =~ ^[0-9a-f]{40}$ ]] ||
+  BUILD_ID="$(git -C "$HERE" rev-parse --verify HEAD 2>/dev/null || true)"
+[[ "$BUILD_ID" =~ ^[0-9a-f]{40}$ ]] ||
+  die "BUILD_ID must be a 40-hex commit id (got: '${BUILD_ID}')"
+log "ZWRT_BUILD_ID=$BUILD_ID"
 
 # Never wipe a caller-supplied tree, and never build inside this repository.
 [ "$WORK" != "/" ] && [ "$WORK" != "$HERE" ] || die "unsafe build directory: $WORK"
@@ -186,14 +196,24 @@ for f in "$TARGET_DIR"/*g7716v6*; do
   copied=$((copied + 1))
 done
 [ "$copied" -gt 0 ] || die "no *g7716v6* artifacts found in $TARGET_DIR"
-cat "$TARGET_DIR/sha256sums" 2>/dev/null | grep g7716v6 > "$OUT/SHA256SUMS.txt" || true
-if [ ! -s "$OUT/SHA256SUMS.txt" ]; then
-  ( cd "$OUT" && sha256sum * > SHA256SUMS.txt )
-fi
+
+# Stamp every sysupgrade image with its kernel version and UTC build date:
+#   ferroos-...-sysupgrade-kernel7.3.10-20270103.bin
+KVER_DIR="$(ls -d "$SRC"/build_dir/target-*/linux-zte_zx279133/linux-[0-9]* 2>/dev/null | head -n1 || true)"
+KVER="$(basename "${KVER_DIR:-linux-unknown}")"
+KVER="${KVER#linux-}"
+[[ "$KVER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || die "cannot determine kernel version (got: '$KVER')"
+BTAG="kernel${KVER}-$(date -u +%Y%m%d)"
+for b in "$OUT"/*g7716v6*sysupgrade.bin; do
+  [ -f "$b" ] || continue
+  mv -v "$b" "${b%.bin}-${BTAG}.bin"
+done
+
 cp .config "$OUT/config"
+( cd "$OUT" && sha256sum * > SHA256SUMS.txt )
 ( cd "$OUT" && sha256sum -c SHA256SUMS.txt )
 
-img="$(ls -1 "$OUT"/*g7716v6*sysupgrade.bin | head -n1 || true)"
+img="$(ls -1 "$OUT"/*g7716v6*sysupgrade*.bin | head -n1 || true)"
 if [ -n "$img" ]; then
   size="$(stat -c %s "$img")"
   echo "sysupgrade image: $(basename "$img") ${size} bytes"

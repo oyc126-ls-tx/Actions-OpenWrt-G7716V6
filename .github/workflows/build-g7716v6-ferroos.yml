@@ -129,7 +129,7 @@ jobs:
 
       - name: Run FerroOS G7716V6 source build
         env:
-          BUILD_ID: g7716v6-ferroos-${{ github.run_number }}
+          BUILD_ID: ${{ github.sha }}
         run: bash ferro-build-g7716v6.sh "$WORKDIR"
 
       - name: Verify artifacts
@@ -139,7 +139,7 @@ jobs:
           ls -lh
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-          img="$(ls -1 ferroos-*g7716v6*sysupgrade.bin | head -n1)"
+          img="$(ls -1 ferroos-*g7716v6*sysupgrade*.bin | head -n1)"
           echo "image: $img"
           size="$(stat -c %s "$img")"
           echo "size: $size bytes"

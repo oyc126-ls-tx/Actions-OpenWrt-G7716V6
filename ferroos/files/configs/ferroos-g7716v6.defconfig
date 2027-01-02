@@ -1,6 +1,6 @@
 # FerroOS 6.1.5 Defconfig — ZTE ZXHN G7716V6
 # Hardware: ZX279133 (2x Cortex-A53, 1024 MiB RAM, 256 MiB SPI-NAND: 16M kernel + 217M UBI)
-#           + ZX279201 (2.5G RTL8221B + FTTR GPON mini-OLT UX3326) + 3x 1G GE + Dual USB
+#           + ZX279201 (2.5G RTL8226 + FTTR GPON mini-OLT UX3326) + 3x 1G GE + Dual USB
 #           + Qualcomm QCN9224 Wi-Fi 7 BE5000 (ath12k + QCN9274 hw2.0 firmware + hwmon thermal)
 # Stack:    Pure FerroOS native control plane (zte-core, ferro-web, ferro-ipsec-gw,
 #           zte-ota, zte-fttrd, zmesh) — ZERO LuCI / ZERO iStoreOS / ZERO mt7996e.
