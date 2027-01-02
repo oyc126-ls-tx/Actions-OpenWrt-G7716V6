@@ -119,7 +119,10 @@ log "replace package/fxfall/{zmesh,zmesh-agent} with pinned XXMesh"
 python3 "$HERE/prepare-g7716v6-xxmesh.py" "$Z" "$X" "$A"
 
 log "install G7716V6 board DTS + device profile"
-python3 "$HERE/apply-g7716v6-board.py" "$Z"
+# ZWRT 7881a42 ships expanded G7716V6 board files of its own; the probe keeps
+# the Hyfy-tested board definition so the pin delta stays the only variable
+# (upstream originals are kept next to them as *.hyfy-bak by the installer).
+python3 "$HERE/apply-g7716v6-board.py" "$Z" --force
 
 # ZWRT's luci-app-zte-fttr prints the master gateway's 1490nm downstream TX
 # power as a bare number, so a healthy reading such as -2.11 dBm reads like a
