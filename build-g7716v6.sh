@@ -150,6 +150,24 @@ if [ -f "$ROOTFS/etc/config/luci" ]; then
   sed -i "s|option lang 'auto'|option lang 'zh_cn'|" "$ROOTFS/etc/config/luci"
 fi
 
+# Drop the base image's private "hyfy" package feed. That directory is not
+# published on any public mirror (mirrors.vsean.net -> mirror.nju.edu.cn, and
+# downloads.immortalwrt.org both return 404 for .../aarch64_cortex-a53/hyfy/),
+# so `apk update` in LuCI fails with "wget: exited with error 8" and
+# "1 unavailable, 0 stale" even though the other feeds load fine. Only the
+# dead feed line is removed; the remaining feeds stay untouched.
+for f in "$ROOTFS/etc/apk/repositories.d/distfeeds.list" "$ROOTFS/etc/apk/repositories.d/distfeeds.list.bak"; do
+  [ -f "$f" ] || continue
+  sed -i '/\/hyfy\/packages\.adb[[:space:]]*$/d' "$f"
+done
+if [ -f "$ROOTFS/etc/apk/repositories.d/distfeeds.list" ]; then
+  if grep -q '/hyfy/packages\.adb' "$ROOTFS/etc/apk/repositories.d/distfeeds.list"; then
+    echo "Dead hyfy package feed still present in distfeeds.list" >&2
+    exit 1
+  fi
+  grep -q '/base/packages\.adb' "$ROOTFS/etc/apk/repositories.d/distfeeds.list"
+fi
+
 # Stamp actual userspace identity, not just hostname or output filename.
 # Keep release version, revision, target, architecture and kernel ABI unchanged.
 python3 - "$ROOTFS" <<'PY'
