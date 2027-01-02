@@ -135,6 +135,22 @@ mkdir -p -- "$Z/package/hyfy"
 cp -a "$HERE/packages/luci-app-zx279133-hw" "$Z/package/hyfy/luci-app-zx279133-hw"
 printf 'src-link hyfy %s\n' "$Z/package/hyfy" >> "$Z/feeds.conf.default"
 
+# The feed above exists only so `feeds install -a` links luci-app-zx279133-hw.
+# ZWRT's FeedSourcesAppendAPK writes one distfeeds.list line per enabled feed,
+# so the local "hyfy" feed also becomes
+#   https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/packages/
+#   aarch64_cortex-a53/hyfy/packages.adb
+# a directory no mirror publishes (404). apk then aborts with
+# "wget: exited with error 8" / "1 unavailable" in LuCI -> Software, exactly
+# the update error we saw on the running G7716V6. Keep the package, drop the
+# dead repository URL from the generated list.
+FEEDS_MK="$Z/include/feeds.mk"
+[ -f "$FEEDS_MK" ] || die "missing include/feeds.mk in $Z"
+log "keep the unpublished hyfy feed out of /etc/apk/repositories.d/distfeeds.list"
+sed -i 's/\$(foreach feed,\$(FEEDS_AVAILABLE),/$(foreach feed,$(filter-out hyfy,$(FEEDS_AVAILABLE)),/' "$FEEDS_MK"
+grep -qF 'foreach feed,$(filter-out hyfy,$(FEEDS_AVAILABLE))' "$FEEDS_MK" ||
+  die "could not filter the hyfy feed out of FeedSourcesAppendAPK"
+
 PLATFORM="$Z/target/linux/zte/base-files/lib/upgrade/platform.sh"
 [ -f "$PLATFORM" ] || die "missing platform.sh in $Z"
 log "patch platform.sh with the locked G7716V6 branch"
@@ -466,6 +482,16 @@ grep -E '^(DISTRIB_DESCRIPTION|DISTRIB_RELEASE|DISTRIB_TARGET)=' \
   "$CHK/rootfs/etc/openwrt_release" || true
 need_path usr/sbin/zte-fttrd
 need_path usr/libexec/zte-fttr-mgmt
+DISTFEEDS="$CHK/rootfs/etc/apk/repositories.d/distfeeds.list"
+need_path etc/apk/repositories.d/distfeeds.list
+if grep -q '/hyfy/packages\.adb' "$DISTFEEDS" 2>/dev/null; then
+  printf 'DEAD    unpublished hyfy feed still in /etc/apk/repositories.d/distfeeds.list\n' >&2
+  FAIL=1
+else
+  printf 'ok      distfeeds.list has no unpublished hyfy feed\n'
+fi
+grep -q '/base/packages\.adb' "$DISTFEEDS" 2>/dev/null ||
+  { printf 'MISSING base feed in /etc/apk/repositories.d/distfeeds.list\n' >&2; FAIL=1; }
 need_path etc/init.d/zte-fttrd
 need_path etc/config/zte_fttr
 need_path www/luci-static/resources/zte-fttr/api.js
