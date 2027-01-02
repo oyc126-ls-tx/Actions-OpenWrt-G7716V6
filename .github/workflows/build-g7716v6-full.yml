@@ -22,7 +22,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: [main]
+    branches: [main, pin-zwrt-head]
     paths:
       - 'full-build-g7716v6.sh'
       - 'board/**'
@@ -50,7 +50,7 @@ jobs:
     env:
       JOBS: 4
       ZWRT_REPO: https://github.com/fxfall/ZWRT.git
-      ZWRT_SHA: 770b9f0ccf82e83901a3110f8c9611e4d631b44c
+      ZWRT_SHA: 7881a42bb6e71e46e6e44636008aa8ec60dc94bf
       XXMESH_REPO: https://github.com/xxxpush/xxmesh.git
       XXMESH_SHA: dfa7abb8bd021463d7dbf68a1e1638ce18e42a71
       AGENT_REPO: https://github.com/xxxpush/xxmesh-agent.git

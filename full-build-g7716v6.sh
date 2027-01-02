@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # Full source build of immortalwrt-Hyfy for the ZTE ZXHN G7716V6 on the pinned
-# ZWRT tree (fxfall/ZWRT 770b9f0ccf, Linux 7.3 / ZX279133).
+# ZWRT tree (fxfall/ZWRT 7881a42bb6e7, Linux 7.3 / ZX279133).
 #
 # Scope (unchanged boundaries):
 #   * source preparation + compilation only: no flashing, no U-Boot work, no
@@ -42,7 +42,7 @@ HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
 WORK="$(realpath -m -- "$1")"
 
 ZWRT_REPO="${ZWRT_REPO:-https://github.com/fxfall/ZWRT.git}"
-ZWRT_SHA="${ZWRT_SHA:-770b9f0ccf82e83901a3110f8c9611e4d631b44c}"
+ZWRT_SHA="${ZWRT_SHA:-7881a42bb6e71e46e6e44636008aa8ec60dc94bf}"
 XXMESH_REPO="${XXMESH_REPO:-https://github.com/xxxpush/xxmesh.git}"
 XXMESH_SHA="${XXMESH_SHA:-dfa7abb8bd021463d7dbf68a1e1638ce18e42a71}"
 AGENT_REPO="${AGENT_REPO:-https://github.com/xxxpush/xxmesh-agent.git}"
