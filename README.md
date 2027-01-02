@@ -77,7 +77,7 @@ bash full-build-g7716v6.sh /path/to/empty-workdir
 它只做源码准备与编译，**不刷写、不动 U-Boot、不重建 UBI**：
 
 1. 浅取三个钉死提交：ZWRT `770b9f0ccf`、xxmesh `dfa7abb8bd`、xxmesh-agent `a5181cd4c2`（HEAD 与干净工作区逐项校验）；
-2. `prepare-g7716v6-xxmesh.py` → `apply-g7716v6-board.py` → `patch-g7716v6-platform.py`（写锁分支），`sh -n` 校验后回写 `platform.sh`；
+2. `prepare-g7716v6-xxmesh.py` → `apply-g7716v6-board.py` → `patch-g7716v6-platform.py`（写锁分支，`sh -n` 校验后回写 `platform.sh`）→ `patch-g7716v6-fttr.py`（给 `luci-app-zte-fttr` 的 1490nm 下行发光读数加 -3 ~ +2 dBm 标称范围标注，纯显示）；
 3. 把 `files/`、MaoFan 三个 IPK、`maofan-stun`、mihomo v1.19.36 与 MetaCubeXD 面板铺进 `target/linux/zte/base-files/`，随镜像进入 rootfs；
 4. `feeds update -a && feeds install -a`（`feeds.conf.default` 四个 feed 均 `^sha` 钉死）；
 5. 写入 `.config` 种子：三行 target + `CONFIG_IMAGEOPT=y` + `CONFIG_VERSIONOPT=y` + `CONFIG_VERSION_DIST="immortalwrt-Hyfy"` + FTTR/GPON/XXMesh/Wi-Fi/用户态包清单，`make defconfig` 后逐条 `grep -qxF` 门禁，并拒绝任何 `prplmesh`/`zmesh-backhaul` 的实启行；
@@ -132,6 +132,7 @@ python apply-g7716v6-board.py <zwrt-checkout> # 复制进固定 checkout（HEAD 
 
 - `check-g7716v6-board.py` 用 `--layout {allkmods,gwrt}` 切换期望分区表；当前默认 `allkmods`，同时交叉比对 `.inspect/g7716v6-allkmods-dtb.clean.txt` 的逐分区 label/offset/size/只读/ubi。
 - `check-g7716v6-fttr-frontend.py` 检查锁定树 `package/zte/luci-app-zte-fttr` 不依赖 ZWRT 自家 `luci.zmesh`：全包只有 `api.js` 一处 `luci.zmesh.get_dashboard`（仅用于补全从光猫名称/地址），且包在 `L.resolveDefault(..., null)` 里，对象不存在时返回 null 继续渲染；rpcd ucode 不碰 zmesh、方法表与 ACL/api.js 一致、三个菜单视图文件齐全。
+- `patch-g7716v6-fttr.py <pkg-dir>` 在构建时给锁定树的 `luci-app-zte-fttr` 打显示补丁（幂等，锚点失配即退出）：`api.js` 增加 `oltTxTone/oltTxLabel/oltTxRange`（-3 ~ +2 dBm 内 `ok`、-6~-3 或 +2~+5 `warn`、更远 `err`、-40 dBm 哨兵 `muted`），概览页“下行 1490nm 激光器”卡与光模块页“1490nm 连续发光功率”卡加范围徽章与“标称 -3 ~ +2 dBm”副行，光模块页注明 `OLT 突发收光 (0x03022d)` 是 `ux3326_sample_burst_rssi_dbm()` 固定 -40 dBm 的占位采样（前端按无效值显示 `--`）。不改硬件行为、不加 rpcd 方法/ACL/菜单。
 - **该 DTS 已由真实全量源码构建验证**：`dtc` 编译出 `image-zx279133-zte-g7716v6.dtb`（24,394 B）并进入 FIT `config-1`（run `52683436501`）；但 FTTR 板级接线仍以代码/上游参考为依据，未经示波器或实机确认。
 
 ### 下行 BoB 是 UX3326S（`zte,fttr-bob`，源自原厂备份取证）
@@ -161,7 +162,8 @@ python apply-g7716v6-board.py <zwrt-checkout> # 复制进固定 checkout（HEAD 
 | `test-g7716v6-mesh-selection.py` | 13 项：`.config` 与板级 `.mk` 的 XXMesh 选择/排除检查 | 主机回归 |
 | `test-g7716v6-board.py` | 24 项：候选 DTS 分区/引脚/LED/key/标签引用/`zte,fttr-bob` 取值与唯一性的变异测试 + `.mk` 包清单/模板/平台同步 + 参考 DTB dump 解析 | 主机回归，不含 dtc 编译 |
 | `test-g7716v6-fttr-frontend.py` | 8 项：FTTR 前端对 `luci.zmesh` 解耦、ACL/ucode/菜单一致性的变异测试（在临时副本上改） | 主机静态，非浏览器实测 |
+| `test-g7716v6-fttr-hints.py` | 3 项：`patch-g7716v6-fttr.py` 的施加/幂等/锚点失配、以及 `oltTxTone/oltTxLabel/oltTxRange` 的 node 实算 | 主机回归（需上游包夹具） |
 
-合计 72 项。`test-g7716v6-xxmesh.py` 需先 `XXMESH_AGENT_SOURCE=<xxmesh-agent checkout>`（固定 `a5181cd`）。
+合计 75 项。`test-g7716v6-xxmesh.py` 需先 `XXMESH_AGENT_SOURCE=<xxmesh-agent checkout>`（固定 `a5181cd`）。
 
 `check-g7716v6-mesh-selection.py <build/.config> [--board-mk <board.mk>]`：要求 `zmeshd`、`zmeshd-ir`、`zmesh-ctl`、`zmesh-agent`、`luci-app-zmesh` 全部 `=y`，拒绝任何 `prplmesh*`、`zmesh-backhaul`、`$(ZTE_WIFI_MESH_PACKAGES)` 及固定树未定义的 `zmesh*` 包名。

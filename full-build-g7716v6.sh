@@ -121,6 +121,12 @@ python3 "$HERE/prepare-g7716v6-xxmesh.py" "$Z" "$X" "$A"
 log "install G7716V6 board DTS + device profile"
 python3 "$HERE/apply-g7716v6-board.py" "$Z"
 
+# ZWRT's luci-app-zte-fttr prints the master gateway's 1490nm downstream TX
+# power as a bare number, so a healthy reading such as -2.11 dBm reads like a
+# fault. Annotate it at build time with its -3 .. +2 dBm window (display only).
+log "annotate luci-app-zte-fttr 1490nm TX window hints"
+python3 "$HERE/patch-g7716v6-fttr.py" "$Z/package/zte/luci-app-zte-fttr"
+
 # Local LuCI package source that is not part of the pinned ZWRT tree.
 # Register it as a src-link feed so `./scripts/feeds install -a` links it into
 # package/feeds/hyfy/ and CONFIG_PACKAGE_luci-app-zx279133-hw survives defconfig.

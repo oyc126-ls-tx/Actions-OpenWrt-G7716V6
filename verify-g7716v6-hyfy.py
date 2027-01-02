@@ -186,6 +186,20 @@ def main():
               struct.unpack('>I', pr.get('zte,mac-id', b'\0\0\0\0'))[0] == mac,
               '%s gmii np-port %d mac-id %d' % (label.decode(), npp, mac))
 
+    # ------------------------------------------------- FTTR optical TX window
+    # patch-g7716v6-fttr.py annotates the master gateway's 1490nm downstream
+    # TX reading with its -3 .. +2 dBm window and marks the burst-RSSI stub.
+    fttr_view = root / 'www/luci-static/resources/view/zte-fttr'
+    fttr_api = read(root / 'www/luci-static/resources/zte-fttr/api.js')
+    fttr_ov = read(fttr_view / 'overview.js')
+    fttr_opt = read(fttr_view / 'optical.js')
+    check('oltTxTone' in fttr_api and 'oltTxRange' in fttr_api,
+          'FTTR api.js ships the 1490nm TX window helper')
+    check('oltTxTone' in fttr_ov and 'oltTxRange' in fttr_ov,
+          'FTTR overview annotates the 1490nm downstream TX reading')
+    check('oltTxTone' in fttr_opt and '占位实现' in fttr_opt,
+          'FTTR optical page annotates TX window and the burst-RSSI stub')
+
     # ---------------------------------------------------------- kernel identity
     for kind, path, name, val in fdt_tokens(fit):
         if kind == 'P' and path == '/images/kernel-1' and name == 'description':
