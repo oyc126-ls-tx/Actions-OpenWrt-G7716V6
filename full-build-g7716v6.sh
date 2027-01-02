@@ -240,9 +240,11 @@ CONFIG_PACKAGE_kmod-zte-zx279201=y
 CONFIG_PACKAGE_zte-fttrd=y
 CONFIG_PACKAGE_luci-app-zte-fttr=y
 
-# --- GPON uplink (kept from the allkmods base) ----------------------------
-CONFIG_PACKAGE_kmod-zte-npu-pon=y
-CONFIG_PACKAGE_kmod-zte-direct-ge=y
+# --- GPON uplink (ZWRT 7881a42 unified NNP v3 replaces the old npu-pon and
+# --- direct-ge modules; nnp.ko owns /dev/zte-pon and the NNP data path) ------
+CONFIG_PACKAGE_kmod-nnp=y
+CONFIG_PACKAGE_nnp-firmware=y
+CONFIG_PACKAGE_kmod-zte-nnp-wed=y
 CONFIG_PACKAGE_zte-pon-tools=y
 CONFIG_PACKAGE_luci-app-zte-pon=y
 CONFIG_PACKAGE_luci-app-zx279133-hw=y
@@ -323,7 +325,8 @@ REQUIRED_SYMS=(
   'CONFIG_PACKAGE_kmod-ath12k=y'
   'CONFIG_PACKAGE_ath12k-firmware-qcn9274=y'
   'CONFIG_PACKAGE_wpad-openssl=y'
-  'CONFIG_PACKAGE_kmod-zte-npu-pon=y'
+  'CONFIG_PACKAGE_kmod-nnp=y'
+  'CONFIG_PACKAGE_nnp-firmware=y'
   'CONFIG_PACKAGE_samba4-server=y'
   'CONFIG_PACKAGE_ttyd=y'
   'CONFIG_PACKAGE_bash=y'
@@ -506,7 +509,7 @@ need_path usr/lib/libzmeshd_ir.so
 need_path usr/lib/zmesh/modules/mod_*.so
 need_path lib/modules/*/zx279201.ko
 need_path lib/modules/*/spi-zx279133-ssp.ko
-need_path lib/modules/*/npu.ko
+need_path lib/modules/*/nnp.ko
 need_path lib/modules/*/ath12k.ko
   need_path etc/zte/UX3326.ini
   need_path usr/share/luci/menu.d/luci-app-zx279133-hw.json
