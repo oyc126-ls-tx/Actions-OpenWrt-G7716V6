@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Static check: luci-app-zte-fttr must stay usable without ZWRT's luci.zmesh.
 
-In the pinned ZWRT tree the FTTR frontend makes exactly one call into
-luci.zmesh (get_dashboard) purely to enrich ONU names/addresses. That call
-is wrapped in L.resolveDefault(..., null), so with the pinned XXMesh build
-(which hosts no luci.zmesh object) the page still loads with local data.
-This script pins that property and the rpcd/ACL/menu wiring. Read-only.
+In the pinned ZWRT 770b9f0 tree the FTTR frontend makes exactly one call into
+luci.zmesh (get_dashboard) purely to enrich ONU names/addresses. That call is
+wrapped in L.resolveDefault(..., null), so with the pinned XXMesh build the
+page still loads with local data.
+
+ZWRT 7881a42 adds an optional floor-plan card on top of the newer upstream
+zmesh (L.require('zmesh.floorplan') plus L.require('zmesh.api').ensureTopoStore,
+ACL grants get_topology_store / save_topology_store). The card is guarded by
+.catch() and hidden when the module is absent, which is what the pinned XXMesh
+release (no zmesh.floorplan) triggers. This script pins that property and the
+rpcd/ACL/menu wiring. Read-only.
 """
 import argparse
 import json
@@ -51,16 +57,41 @@ def check_tree(tree):
     if "(zmeshData && Array.isArray(zmeshData.nodes))" not in api:
         problems.append("api.js: enrichDashboardWithZmesh must tolerate a null zmesh reply")
 
-    # 2. no other file of the package touches zmesh / topology_store
+    # 2. zmesh stays optional. Only api.js may talk to luci.zmesh
+    #    unconditionally; 7881a42's optional floor-plan card lives in
+    #    overview.js + floorplan.js and must keep its L.require/catch guard.
+    guarded_js = {
+        "htdocs/luci-static/resources/view/zte-fttr/overview.js": (
+            "L.require('zmesh.floorplan')", ".catch(function() {",
+            "self._floorplan = null;", "if (!this._floorplan)", "return '';"),
+        "htdocs/luci-static/resources/zte-fttr/floorplan.js": (),
+    }
     for path in sorted(pkg.rglob("*")):
         if not path.is_file() or path.suffix not in (".js", ".uc", ".json", ".sh", ".css"):
             continue
         text = read(path)
         rel = path.relative_to(pkg).as_posix()
-        if "topology_store" in text:
-            problems.append("%s mentions topology_store (no such RPC exists in the pinned tree)" % rel)
-        if "zmesh" in text.lower() and rel not in (API_REL.as_posix(), ACL_REL.as_posix()):
+        scan = re.sub(r"/\*.*?\*/", "", text, flags=re.S) if path.suffix == ".css" else text
+        if "topology_store" in scan and rel != ACL_REL.as_posix():
+            problems.append("%s mentions topology_store outside api.js/ACL" % rel)
+        if "zmesh" in scan.lower() and rel not in (API_REL.as_posix(), ACL_REL.as_posix(), *guarded_js):
             problems.append("%s references zmesh outside api.js/ACL" % rel)
+    for rel, needles in guarded_js.items():
+        path = pkg / rel
+        if not path.is_file():
+            continue
+        text = read(path)
+        if "zmesh" not in text.lower():
+            continue
+        if rel.endswith("floorplan.js"):
+            if "rpc.declare" in text or "luci.zmesh" in text:
+                problems.append("%s must not declare or call luci.zmesh RPCs" % rel)
+            continue
+        for needle in needles:
+            if needle not in text:
+                problems.append("%s: optional zmesh card lost its guard (%s)" % (rel, needle))
+        if "zmesh.api" in text and ".catch(function() {})" not in text:
+            problems.append("%s: zmesh.api call is not wrapped in a catch" % rel)
 
     # 3. rpcd ucode methods match ACL and api.js
     ucode_path = pkg / UCODE_REL
@@ -90,8 +121,14 @@ def check_tree(tree):
             if methods_by_acl != methods:
                 problems.append("ACL %s methods %s != ucode methods %s"
                                 % (obj, sorted(methods_by_acl), sorted(methods)))
-        if read_ubus.get("luci.zmesh") != ["get_dashboard"]:
-            problems.append("ACL luci.zmesh grant must be only get_dashboard (optional enrichment)")
+        zmesh_read = set(read_ubus.get("luci.zmesh") or [])
+        if "get_dashboard" not in zmesh_read or not zmesh_read <= {"get_dashboard", "get_topology_store"}:
+            problems.append("ACL luci.zmesh read grants must be get_dashboard (+ optional get_topology_store), found %r"
+                            % sorted(zmesh_read))
+        zmesh_write = set(write_ubus.get("luci.zmesh") or [])
+        if not zmesh_write <= {"save_topology_store"}:
+            problems.append("ACL luci.zmesh write grants must be empty or save_topology_store only, found %r"
+                            % sorted(zmesh_write))
 
     declared_fttr = {m for obj, m in declares if obj == "luci.zte_fttr"}
     if not declared_fttr <= methods:
