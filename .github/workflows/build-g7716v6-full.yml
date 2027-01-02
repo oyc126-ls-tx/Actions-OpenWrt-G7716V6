@@ -142,7 +142,7 @@ jobs:
           ls -lh
           cat firmware-list.txt
           sha256sum -c SHA256SUMS
-          img="$(ls -1 immortalwrt-hyfy-*sysupgrade.bin | head -n1)"
+          img="$(ls -1 immortalwrt-hyfy-*sysupgrade*.bin | head -n1)"
           echo "image: $img"
           tar -tf "$img" | head -n 10
 

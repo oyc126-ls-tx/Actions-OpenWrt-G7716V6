@@ -524,14 +524,25 @@ fi
 # ---------------------------------------------------------------------------
 # collect
 # ---------------------------------------------------------------------------
-cp -f -- "$IMG" "$OUT/"
+# Output naming: append "-kernel<ver>-<UTC build date>" to the sysupgrade image
+# so every artifact is self-describing, e.g.
+#   immortalwrt-hyfy-...-zte_g7716v6-squashfs-sysupgrade-kernel7.3.10-20270103.bin
+KVER_DIR="$(ls -d "$Z"/build_dir/target-*/linux-zte_zx279133/linux-[0-9]* 2>/dev/null | head -n1 || true)"
+KVER="$(basename "${KVER_DIR:-linux-unknown}")"
+KVER="${KVER#linux-}"
+[[ "$KVER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || die "cannot determine kernel version (got: '$KVER')"
+BTAG="kernel${KVER}-$(date -u +%Y%m%d)"
+IMG_NAME="$(basename "$IMG")"
+OUT_IMG_NAME="${IMG_NAME%.bin}-${BTAG}.bin"
+cp -f -- "$IMG" "$OUT/$OUT_IMG_NAME"
 cp -f -- "$Z/.config" "$OUT/config"
 if [ -f "$IMG" ] && [ -d "$Z/bin/targets/zte/zx279133" ]; then
-  ( cd "$Z/bin/targets/zte/zx279133" && ls -1 *.bin *.itb 2>/dev/null || true ) > "$OUT/firmware-list.txt"
+  ( cd "$Z/bin/targets/zte/zx279133" && ls -1 *.bin *.itb 2>/dev/null || true ) \
+    | sed -e "s/^\(.*-sysupgrade\)\.bin$/\1-${BTAG}.bin/" > "$OUT/firmware-list.txt"
 fi
 ( cd "$OUT" && sha256sum -- * > SHA256SUMS 2>/dev/null || true )
 log "done"
 ( cd "$OUT" && ls -lh && cat SHA256SUMS )
-printf '\nResult: %s\n' "$OUT/$(basename "$IMG")"
+printf '\nResult: %s\n' "$OUT/$OUT_IMG_NAME"
 printf 'Reminder: sysupgrade entry is still locked (do_upgrade returns 1);\n'
 printf '          RAM-boot acceptance must happen before any flash attempt.\n'
