@@ -1,0 +1,183 @@
+name: G7716V6 FerroOS Full Source Build
+
+# Full source build of FerroOS 6.1.5 (Zero-LuCI native stack) for the
+# ZTE ZXHN G7716V6 on the pinned FerroOS tree
+# (Heroicus/ZWRT-G100S-17N3 @ 0bf1e1fb108f4166c3315ea330f37bc7189b39a1).
+#
+# The G7716V6 board support (DTS / image mk / defconfig / zte-rs crates /
+# ferro-web view) lives in ferroos/files/ and is overlaid onto the pinned
+# FerroOS checkout by ferro-build-g7716v6.sh.
+#
+# Boundaries: source build only. No flashing, no U-Boot work, no UBI rebuild,
+# no device access.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ferroos-g7716v6]
+    paths:
+      - 'ferro-build-g7716v6.sh'
+      - 'ferroos/files/**'
+      - '.github/workflows/build-g7716v6-ferroos.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g7716v6-ferroos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ferroos-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      JOBS: 4
+      FERRO_REPO: https://github.com/Heroicus/ZWRT-G100S-17N3.git
+      FERRO_SHA: 0bf1e1fb108f4166c3315ea330f37bc7189b39a1
+
+    steps:
+      - name: Checkout build drivers
+        uses: actions/checkout@v4
+
+      - name: Disk space before cleanup
+        run: df -h / /mnt "$RUNNER_TEMP" 2>/dev/null || df -h /
+
+      - name: Free runner disk (drop preinstalled toolchains)
+        run: |
+          set +e
+          sudo rm -rf \
+            /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+            /usr/local/share/boost /usr/local/graalvm /opt/android* /usr/share/swift \
+            /usr/local/.ghcup /opt/microsoft /usr/lib/google-cloud-sdk \
+            /usr/local/share/powershell /usr/share/miniconda /opt/kotlinc \
+            /usr/local/share/chromium /usr/lib/mono /usr/share/postgresql* \
+            /usr/share/az_* /opt/az /usr/local/aws-* /usr/local/sdkman /usr/share/ripgrep \
+            /opt/bazel* /usr/lib/firefox /usr/lib/thunderbird 2>/dev/null
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+          sudo swapoff -a
+          sudo rm -f /swapfile
+          set -e
+          df -h / /mnt 2>/dev/null || df -h /
+
+      - name: Pick the larger build volume
+        run: |
+          WORKROOT="$RUNNER_TEMP"
+          if [ -d /mnt ]; then
+            sudo mkdir -p /mnt/g7716v6-ferroos 2>/dev/null || true
+            sudo chown "$(id -u):$(id -g)" /mnt/g7716v6-ferroos 2>/dev/null || true
+            if [ -w /mnt/g7716v6-ferroos ]; then
+              avail_mnt="$(df --output=avail -k /mnt | tail -n1 | tr -d ' ')"
+              avail_tmp="$(df --output=avail -k "$RUNNER_TEMP" | tail -n1 | tr -d ' ')"
+              echo "avail /mnt=${avail_mnt} KiB  avail runner_temp=${avail_tmp} KiB"
+              if [ "${avail_mnt:-0}" -gt "${avail_tmp:-0}" ]; then
+                WORKROOT=/mnt
+              fi
+            fi
+          fi
+          WORKDIR="$WORKROOT/g7716v6-ferroos"
+          if [ -e "$WORKDIR" ]; then
+            sudo rm -rf "$WORKDIR" 2>/dev/null || rm -rf "$WORKDIR"
+          fi
+          mkdir -p "$WORKDIR"
+          echo "WORKDIR=$WORKDIR" >> "$GITHUB_ENV"
+          echo "DL_CACHE=$WORKROOT/g7716v6-ferroos-dl" >> "$GITHUB_ENV"
+          df -h "$WORKROOT"
+          echo "build volume: $WORKROOT"
+
+      - name: Restore OpenWrt download cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ${{ env.DL_CACHE }}
+          key: ferroos-g7716v6-dl-${{ env.FERRO_SHA }}-v1
+          restore-keys: |
+            ferroos-g7716v6-dl-${{ env.FERRO_SHA }}-
+
+      - name: Install OpenWrt 25.12 & LLVM/Clang build prerequisites
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            git gnutls-dev gperf haveged help2man intltool kmod libelf-dev libglib2.0-dev \
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm mkisofs \
+            ninja-build openssl p7zip p7zip-full patch pkgconf python3 python3-nacl \
+            python3-yaml libjson-c-dev python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools swig texinfo unzip wget xmlto \
+            xxd xz-utils zlib1g-dev zstd
+          gcc --version | head -n1
+          python3 --version
+
+      - name: Setup Rust cross-compilation target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Setup Node.js 22 for ferro-web build
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Go bootstrap SDK (in-tree ZTE build)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.6'
+          cache: false
+
+      - name: Run FerroOS G7716V6 source build
+        env:
+          BUILD_ID: g7716v6-ferroos-${{ github.run_number }}
+        run: bash ferro-build-g7716v6.sh "$WORKDIR"
+
+      - name: Verify artifacts
+        if: success()
+        run: |
+          cd "$WORKDIR/out"
+          ls -lh
+          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          img="$(ls -1 ferroos-*g7716v6*sysupgrade.bin | head -n1)"
+          echo "image: $img"
+          size="$(stat -c %s "$img")"
+          echo "size: $size bytes"
+          if (( size > 67108864 )); then
+            echo "::error::sysupgrade image exceeds 64 MiB cap: $size"
+            exit 1
+          fi
+          for m in ferroos-*g7716v6*.manifest; do
+            [ -f "$m" ] || continue
+            head -n 5 "$m"
+          done
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p logs
+          cp "$WORKDIR/src/ferroos/.config" logs/config 2>/dev/null || true
+          for l in feeds prepare defconfig download build; do
+            [ -f "$WORKDIR/$l.log" ] || continue
+            tail -n 500 "$WORKDIR/$l.log" > "logs/$l.tail.log" || true
+            gzip -c "$WORKDIR/$l.log" > "logs/$l.log.gz" || true
+          done
+          ls -lh logs || true
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferroos-g7716v6-logs-${{ github.run_number }}
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload FerroOS firmware
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferroos-g7716v6-${{ github.run_number }}
+          path: ${{ env.WORKDIR }}/out/
+          if-no-files-found: error
+          retention-days: 14
