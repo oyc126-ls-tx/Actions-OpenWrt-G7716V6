@@ -61,77 +61,20 @@ function formatCpuFreq(mhz) {
 	return v + 'MHz';
 }
 
-function calcNpuCoreMetrics(prevCore, currCore, dtSec, clkMhz) {
-	if (!prevCore || !currCore || !dtSec || dtSec <= 0) {
-		return {
-			pct: null,
-			pps: 0,
-			hitPps: 0,
-			lookupPps: 0
-		};
-	}
+function calcPps(prevVal, currVal, dtSec) {
+	if (prevVal == null || currVal == null || !dtSec || dtSec <= 0)
+		return 0;
 
-	var dIn = Math.max(0, (currCore.in_pkts || 0) - (prevCore.in_pkts || 0));
-	var dOut = Math.max(0, (currCore.out_pkts || 0) - (prevCore.out_pkts || 0));
-	var dPkts = Math.max(dIn, dOut);
-	var dIkey = Math.max(0, (currCore.ikey_req || 0) - (prevCore.ikey_req || 0));
-	var dHit = Math.max(0, (currCore.hit_pkts || 0) - (prevCore.hit_pkts || 0));
+	var d = Number(currVal) - Number(prevVal);
 
-	var pps = dPkts / dtSec;
-	var hitPps = dHit / dtSec;
-	var lookupPps = dIkey / dtSec;
+	if (!(d > 0))
+		return 0;
 
-	var estCycles = pps * 1200 + lookupPps * 450 + hitPps * 1350;
-	var rawPct = (estCycles / ((clkMhz || 1000) * 1000000)) * 100;
-
-	if ((currCore.busy_now || hitPps >= 100 || pps >= 250) && rawPct < 1)
-		rawPct = 1;
-	if (rawPct < 0)
-		rawPct = 0;
-	if (rawPct > 100)
-		rawPct = 100;
-
-	return {
-		pct: Math.round(rawPct),
-		pps: pps,
-		hitPps: hitPps,
-		lookupPps: lookupPps
-	};
+	return d / dtSec;
 }
 
-function calcWoeCoreMetrics(prevEng, currEng, dtSec) {
-	if (!prevEng || !currEng || !dtSec || dtSec <= 0) {
-		return {
-			pct: null,
-			pps: 0
-		};
-	}
-
-	var dHw = Math.max(0, (currEng.hw_tx_done || 0) - (prevEng.hw_tx_done || 0));
-	var pps = dHw / dtSec;
-	var cap = (currEng.id === 0) ? 45000 : 150000;
-	var rawPct = (pps / cap) * 100;
-
-	if (pps >= 50 && rawPct < 1)
-		rawPct = 1;
-	if (rawPct < 0)
-		rawPct = 0;
-	if (rawPct > 100)
-		rawPct = 100;
-
-	return {
-		pct: Math.round(rawPct),
-		pps: pps
-	};
-}
-
-function coreFillClass(pct, idx) {
-	if (pct >= 85)
-		return 'zx133-hw-fill-danger';
-	if (pct >= 65)
-		return 'zx133-hw-fill-warning';
-
-	return idx % 2 === 0 ? 'zx133-hw-fill-primary' : 'zx133-hw-fill-success';
+function onOff(v) {
+	return v ? _('On') : _('Off');
 }
 
 function formatMbps(mbps) {
@@ -190,18 +133,6 @@ function calcRateMbps(prevBytes, currBytes, dtSec) {
 		return 0;
 
 	return (diff * 8) / (dtSec * 1000000);
-}
-
-function calcNpRates(prevNp, currNp, dtSec) {
-	if (!prevNp || !currNp || !dtSec || dtSec <= 0)
-		return { up: 0, dn: 0, lan: 0, total: 0 };
-
-	return {
-		up: calcRateMbps(prevNp.hw_bytes_up, currNp.hw_bytes_up, dtSec),
-		dn: calcRateMbps(prevNp.hw_bytes_dn, currNp.hw_bytes_dn, dtSec),
-		lan: calcRateMbps(prevNp.hw_bytes_lan, currNp.hw_bytes_lan, dtSec),
-		total: calcRateMbps(prevNp.hw_bytes_total, currNp.hw_bytes_total, dtSec)
-	};
 }
 
 function formatPonMode(mode) {
@@ -425,6 +356,14 @@ function renderKpiSection(data, prev, dtSec) {
 	if (optical.bosa_vendor_pn)
 		optFooter += ' · ' + optical.bosa_vendor_pn;
 
+	var optLink = formatPonMode(optical.active_mode || optical.configured_mode) +
+		' · ' + (optical.source || '--');
+
+	if (optical.sn)
+		optLink += ' · SN ' + optical.sn;
+	if (optical.calib_source)
+		optLink += ' · ' + optical.calib_source;
+
 	var opticalCard = E('div', { 'class': 'zx133-hw-card' }, [
 		E('div', { 'class': 'zx133-hw-card-top' }, [
 			E('span', {}, _('RX Optical Power / Temp')),
@@ -437,108 +376,78 @@ function renderKpiSection(data, prev, dtSec) {
 				'style': 'width:' + rxBarPercent(optM.rxDbm) + '%'
 			})
 		]),
-		E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, optFooter)
+		E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, optFooter),
+		E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, optLink)
 	]);
 
-	/* NP Hardware Offload & 8-Core NPU KPI card */
+	/* NPU Offload KPI card */
 	var np = data.np || {};
+	var npTm = np.tm || {};
+	var npPunt = np.punt || {};
+	var npUt = np.ut || {};
 	var prevNp = prev ? (prev.np || null) : null;
-	var npRates = calcNpRates(prevNp, np, dtSec);
-	var npCores = Array.isArray(np.cores) ? np.cores : [];
-	var prevNpCoresMap = {};
-
-	if (prevNp && Array.isArray(prevNp.cores)) {
-		prevNp.cores.forEach(function(c) {
-			prevNpCoresMap[c.id] = c;
-		});
-	}
+	var prevTm = (prevNp && prevNp.tm) ? prevNp.tm : {};
+	var tmInPps = calcPps(prevTm.in_fwd, npTm.in_fwd, dtSec);
+	var tmOutPps = calcPps(prevTm.out_fwd, npTm.out_fwd, dtSec);
 
 	var npBadgeText = !np.available ? _('Unavailable') :
-		(np.enabled && np.spa_active ? _('SPA Active') :
-			(np.enabled && np.hw_ready ? _('PPU Ready') : _('Disabled')));
+		(np.ppu_armed ? _('PPU Armed') : _('PPU Idle'));
 	var npBadgeCls = !np.available ? 'zx133-hw-badge-muted' :
-		(np.enabled && np.spa_active ? 'zx133-hw-badge-primary' :
-			(np.enabled && np.hw_ready ? 'zx133-hw-badge-success' : 'zx133-hw-badge-warning'));
-	var npCap = np.flows_max || 2048;
+		(np.ppu_armed ? 'zx133-hw-badge-primary' : 'zx133-hw-badge-warning');
 
-	var npCorePctSum = 0;
-	var npCorePctCnt = 0;
-	var npCoreRows = npCores.map(function(core, idx) {
-		var m = calcNpuCoreMetrics(prevNpCoresMap[core.id], core, dtSec, np.ppu_clk_mhz);
-		var barWidth = m.pct != null ? m.pct : 0;
-
-		if (m.pct != null) {
-			npCorePctSum += m.pct;
-			npCorePctCnt++;
-		}
-
-		return E('div', { 'class': 'zx133-hw-core-row zx133-hw-mono' }, [
-			E('span', { 'class': 'zx133-hw-core-label' }, 'NPU' + core.id),
-			E('div', { 'class': 'zx133-hw-track' }, [
-				E('div', {
-					'class': 'zx133-hw-fill ' + coreFillClass(barWidth, idx),
-					'style': 'width:' + barWidth + '%'
-				})
-			]),
-			E('span', { 'class': 'zx133-hw-core-pct' }, m.pct != null ? (m.pct + '%') : '--')
-		]);
-	});
-
-	var totalNpuPct = npCorePctCnt > 0 ? Math.round(npCorePctSum / npCorePctCnt) : null;
-	var npTopRightChildren = [
-		E('span', { 'class': 'zx133-hw-badge ' + npBadgeCls }, npBadgeText),
-		E('span', { 'class': 'zx133-hw-mono' },
-			totalNpuPct != null ? _('Total %d%%').format(totalNpuPct) : _('Sampling...'))
-	];
-
-	var npTotalFooter = !np.available ?
-		_('Requires debugfs zx279133-np') :
-		_('Total ↓ %s · ↑ %s · LAN %s').format(
-			formatBytes(np.hw_bytes_dn || 0),
-			formatBytes(np.hw_bytes_up || 0),
-			formatBytes(np.hw_bytes_lan || 0)
-		);
+	var npTitleVal = !np.available ? _('Not detected') :
+		(np.source === 'legacy-np' ?
+			_('%d flows active').format(np.flows_active || 0) :
+			_('PPU @ %d MHz · FDB %d hw / %d sw').format(
+				np.ppu_clk_mhz || 0, np.fdb_hw || 0, np.fdb_cache || 0));
 
 	var npBodyNodes = [];
-
-	if (npCoreRows.length > 0) {
-		npBodyNodes.push(E('div', { 'class': 'zx133-hw-core-grid' }, npCoreRows));
-	} else {
-		npBodyNodes.push(E('div', { 'class': 'zx133-hw-muted' }, _('No NPU core data')));
-	}
 
 	if (np.available) {
 		npBodyNodes.push(E('div', { 'class': 'zx133-hw-dir-row zx133-hw-mono' }, [
 			E('span', { 'class': 'zx133-hw-dir-item' },
-				_('%d / %d flows').format(np.flows_active || 0, npCap)),
-			E('span', { 'class': 'zx133-hw-dir-item' }, [
-				E('span', { 'class': 'zx133-hw-rx-label' }, '↓'),
-				E('strong', {}, formatMbps(npRates.dn)),
-				E('span', {}, '·'),
-				E('span', { 'class': 'zx133-hw-tx-label' }, '↑'),
-				E('strong', {}, formatMbps(npRates.up)),
-				E('span', {}, '·'),
-				E('span', { 'class': 'zx133-hw-lan-label' }, '⇄'),
-				E('strong', {}, formatMbps(npRates.lan))
-			])
+				np.source === 'legacy-np' ?
+					_('Legacy offload driver') :
+					_('UT %d/%d armed').format(npUt.armed || 0, npUt.need || 0)),
+			E('span', { 'class': 'zx133-hw-dir-item' },
+				_('Punt %s').format(formatCount(npPunt.total || 0)))
 		]));
+
+		if (npTm.available) {
+			npBodyNodes.push(E('div', { 'class': 'zx133-hw-dir-row zx133-hw-mono' }, [
+				E('span', { 'class': 'zx133-hw-dir-item' }, [
+					E('span', { 'class': 'zx133-hw-rx-label' }, '↓'),
+					E('strong', {}, formatPps(tmInPps)),
+					E('span', { 'class': 'zx133-hw-muted' }, 'in')
+				]),
+				E('span', { 'class': 'zx133-hw-dir-item' }, [
+					E('span', { 'class': 'zx133-hw-tx-label' }, '↑'),
+					E('strong', {}, formatPps(tmOutPps)),
+					E('span', { 'class': 'zx133-hw-muted' }, 'out')
+				]),
+				E('span', { 'class': 'zx133-hw-dir-item' },
+					_('Drop %s').format(formatCount(npTm.out_drop || 0)))
+			]));
+		}
 	} else {
 		npBodyNodes.push(E('div', { 'class': 'zx133-hw-muted' }, '--'));
 	}
 
-	var useIdmWifiKpi = !(data.woe && data.woe.available) && np.idm_wifi && np.idm_wifi.available;
+	var npTotalFooter = !np.available ?
+		_('Requires debugfs zx279133-l2br / zx279133-tm') :
+		_('Fwd %s pkts · %s').format(
+			formatCount(npTm.out_fwd || 0),
+			np.source || 'debugfs');
 
 	var npCard = E('div', { 'class': 'zx133-hw-card' }, [
 		E('div', { 'class': 'zx133-hw-card-top' }, [
 			E('span', {}, _('NPU Cores & Flow Offload')),
-			E('div', { 'class': 'zx133-hw-card-top-right' }, npTopRightChildren)
+			E('div', { 'class': 'zx133-hw-card-top-right' }, [
+				E('span', { 'class': 'zx133-hw-badge ' + npBadgeCls }, npBadgeText),
+				E('span', { 'class': 'zx133-hw-mono' }, npTm.available ? formatPps(tmOutPps) : '--')
+			])
 		]),
-		E('div', { 'class': 'zx133-hw-kpi-val zx133-hw-mono' },
-			np.available ?
-				(useIdmWifiKpi ?
-					_('8× PPU @ %dMHz + IDM Zero-Copy Wi-Fi').format(np.ppu_clk_mhz || 1000) :
-					_('8× PPU @ %dMHz + 2× WOE v2').format(np.ppu_clk_mhz || 1000)) :
-				_('Not detected'))
+		E('div', { 'class': 'zx133-hw-kpi-val zx133-hw-mono' }, npTitleVal)
 	].concat(npBodyNodes).concat([
 		E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, npTotalFooter)
 	]));
@@ -608,8 +517,8 @@ function renderPortsAndNpSection(data, prev, dtSec) {
 		var badgeText = _('Disconnected');
 		var badgeCls = 'zx133-hw-badge-muted';
 		var dotCls = 'zx133-hw-dot-muted';
-		var linkText = port.via_chip201 ? _('Chip_201 ready (2.5G)') : _('No carrier');
-		var portTitle = port.name.toUpperCase() + (port.via_chip201 ? ' (2.5G)' : '');
+		var linkText = _('No carrier');
+		var portTitle = port.name.toUpperCase() + (port.max_speed >= 2500 ? ' (2.5G)' : '');
 
 		if (isPon) {
 			cardCls += isUp ? ' zx133-hw-port-pon' : ' zx133-hw-port-down';
@@ -644,8 +553,8 @@ function renderPortsAndNpSection(data, prev, dtSec) {
 			}
 
 			linkText = spd > 0 ? (spd + 'M ' + duplexLabel) : _('Link Up');
-			if (port.via_chip201)
-				linkText += ' · Chip_201';
+			if (port.max_speed >= 2500 && spd < 2500)
+				linkText += ' · ' + _('2.5G capable');
 		} else {
 			cardCls += ' zx133-hw-port-down';
 		}
@@ -680,415 +589,338 @@ function renderPortsAndNpSection(data, prev, dtSec) {
 		portCards.push(E('div', { 'class': 'zx133-hw-muted' }, _('No physical Ethernet/PON interfaces found.')));
 	}
 
-	/* NP Hardware Offload Details */
-	var npRates = calcNpRates(prevNp, np, dtSec);
+	/* ------------------------------------------------------------------ */
+	/* NP hardware offload details (ZX279133 full-source / immortalwrt-Hyfy) */
+	/* ------------------------------------------------------------------ */
+	var npTm = np.tm || {};
+	var npUt = np.ut || {};
+	var npPunt = np.punt || {};
+	var npMcast = np.mcast || {};
+	var npWanid = np.wanid || {};
+	var npPuntIdm = np.punt_idm || {};
+	var prevNp = prev ? (prev.np || null) : null;
+	var prevTm = (prevNp && prevNp.tm) ? prevNp.tm : {};
+	var tmInPps = calcPps(prevTm.in_fwd, npTm.in_fwd, dtSec);
+	var tmOutPps = calcPps(prevTm.out_fwd, npTm.out_fwd, dtSec);
+	var tmAvail = npTm.available === true;
 	var npBox;
+
+	function ppCard(title, value, lines) {
+		var children = [ E('div', { 'class': 'zx133-hw-muted' }, title) ];
+
+		if (value != null)
+			children.push(E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' }, value));
+
+		(lines || []).forEach(function(l) {
+			if (l)
+				children.push(E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, l));
+		});
+
+		return E('div', { 'class': 'zx133-hw-pp-card' }, children);
+	}
 
 	if (!np.available) {
 		npBox = E('div', { 'class': 'zx133-hw-pp-box' }, [
 			E('div', { 'class': 'zx133-hw-pp-head' }, [
 				E('span', { 'class': 'zx133-hw-pp-title' },
-					_('NP Hardware Flow Offload (PPU Fast-L3 + SE_SMMU0 ERAM + SE_STAT + SPA)')),
+					_('NP Hardware Flow Offload (PPU Fast-Path + L2 Bridge + TM/BMU)')),
 				E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' }, _('Unavailable'))
 			]),
 			E('div', { 'class': 'zx133-hw-muted' },
-				_('Cannot read /sys/kernel/debug/zx279133-np/offload. Make sure debugfs is mounted and zx279132_eth is loaded.'))
+				_('Cannot read /sys/kernel/debug/zx279133-l2br or zx279133-tm. Make sure debugfs is mounted and the zx279133-eth driver is loaded.'))
 		]);
 	} else {
-		var npCap = np.flows_max || 2048;
-		var spaStatusText = !np.enabled ? _('Off') :
-			(np.spa_active ? _('Accelerating') : _('Standby'));
-		var spaBadgeCls = !np.enabled ? 'zx133-hw-badge-muted' :
-			(np.spa_active ? 'zx133-hw-badge-success' : 'zx133-hw-badge-warning');
+		var npBadgeCls = np.ppu_armed ? 'zx133-hw-badge-primary' : 'zx133-hw-badge-warning';
+		var ppuBadgeText = np.ppu_armed ? _('PPU Armed') : _('PPU Idle');
+		var utText = _('UT match %d/%d armed · ext %d · ovf %d').format(
+			npUt.armed || 0, npUt.need || 0, npUt.ext_slots || 0, npUt.ovf || 0);
+		var tmSummaryText = tmAvail ?
+			_('In %s · Out %s · Drop %s').format(
+				formatCount(npTm.in_fwd), formatCount(npTm.out_fwd), formatCount(npTm.out_drop)) :
+			'--';
 
-		var totalFooterStr = _('Total offloaded: %s').format(formatBytes(np.hw_bytes_total || 0));
+		var npuDetailCards = [];
 
-		var npCores = Array.isArray(np.cores) ? np.cores : [];
-		var prevNpCoresMap = {};
+		if (np.source === 'legacy-np') {
+			var legacyCap = np.flows_max || 2048;
 
-		if (prevNp && Array.isArray(prevNp.cores)) {
-			prevNp.cores.forEach(function(c) {
-				prevNpCoresMap[c.id] = c;
-			});
-		}
-
-		var woeData = data.woe || {};
-		var prevWoeData = prev ? (prev.woe || {}) : {};
-		var woeEngs = Array.isArray(woeData.engines) ? woeData.engines : [];
-		var prevWoeEngs = Array.isArray(prevWoeData.engines) ? prevWoeData.engines : [];
-		var woeEngMap = {};
-		var prevWoeEngMap = {};
-
-		woeEngs.forEach(function(eng) {
-			if (eng)
-				woeEngMap[eng.id] = eng;
-		});
-		prevWoeEngs.forEach(function(eng) {
-			if (eng)
-				prevWoeEngMap[eng.id] = eng;
-		});
-
-		var totalNpuPps = 0;
-		var totalHitPps = 0;
-		var npuDetailCards = npCores.map(function(core, idx) {
-			var m = calcNpuCoreMetrics(prevNpCoresMap[core.id], core, dtSec, np.ppu_clk_mhz);
-			var barWidth = m.pct != null ? m.pct : 0;
-
-			totalNpuPps += m.pps;
-			totalHitPps += m.hitPps;
-
-			return E('div', { 'class': 'zx133-hw-npu-core' }, [
-				E('div', { 'class': 'zx133-hw-npu-core-top zx133-hw-mono' }, [
-					E('span', {}, 'NPU' + core.id + ' (ME' + core.id + ')'),
-					E('strong', {}, m.pct != null ? (m.pct + '%') : '--')
-				]),
-				E('div', { 'class': 'zx133-hw-track' }, [
-					E('div', {
-						'class': 'zx133-hw-fill ' + coreFillClass(barWidth, idx),
-						'style': 'width:' + barWidth + '%'
-					})
-				]),
-				E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-					_('%s · Hit %s').format(formatPps(m.pps), formatCount(core.hit_pkts || 0)))
-			]);
-		});
-
-		var idmWifi = np.idm_wifi || {};
-		var prevIdmWifi = prevNp ? (prevNp.idm_wifi || {}) : {};
-		var useIdmWifi = !woeData.available && idmWifi.available;
-
-		if (useIdmWifi) {
-			[ { band: 0, label: 'IDM0 (2.4G)', pktsKey: 'band0_pkts', bytesKey: 'band0_bytes' },
-			  { band: 1, label: 'IDM1 (5G)', pktsKey: 'band1_pkts', bytesKey: 'band1_bytes' } ].forEach(function(item, wIdx) {
-				var curPkts = idmWifi[item.pktsKey] || 0;
-				var prevPkts = prevIdmWifi[item.pktsKey] != null ? prevIdmWifi[item.pktsKey] : null;
-				var pps = (dtSec > 0 && prevPkts != null && curPkts >= prevPkts) ?
-					((curPkts - prevPkts) / dtSec) : 0;
-				var pct = Math.min(100, Math.round((pps / 150000) * 100));
-				var barWidth = idmWifi.enabled ? pct : 0;
-				var statusStr = !idmWifi.enabled ? _('Standby') :
-					(prevPkts != null ? (pct + '%') : '--');
-
-				npuDetailCards.push(E('div', { 'class': 'zx133-hw-npu-core' }, [
-					E('div', { 'class': 'zx133-hw-npu-core-top zx133-hw-mono' }, [
-						E('span', {}, item.label),
-						E('strong', {}, statusStr)
-					]),
-					E('div', { 'class': 'zx133-hw-track' }, [
-						E('div', {
-							'class': 'zx133-hw-fill ' + coreFillClass(barWidth, npCores.length + wIdx),
-							'style': 'width:' + barWidth + '%'
-						})
-					]),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						_('%s · HW TX %s').format(
-							formatPps(pps),
-							formatCount(curPkts)
-						))
+			npuDetailCards.push(ppCard(_('Legacy NP flow offload'),
+				_('%d / %d flows').format(np.flows_active || 0, legacyCap), [
+					_('Added %s · Deleted %s · Failed %s').format(
+						formatCount(np.flows_added), formatCount(np.flows_deleted), formatCount(np.flows_failed)),
+					_('Hash full %s').format(formatCount(np.hash_full)),
+					_('SPA %s · HW ready %s').format(onOff(np.spa_active), onOff(np.hw_ready))
 				]));
-			});
 		} else {
-			[ { id: 0, label: 'WOE0 (2.4G)' }, { id: 1, label: 'WOE1 (5G)' } ].forEach(function(item, wIdx) {
-				var eng = woeEngMap[item.id] || null;
-				var prevEng = prevWoeEngMap[item.id] || null;
-				var wm = calcWoeCoreMetrics(prevEng, eng, dtSec);
-				var barWidth = (eng && eng.started && wm.pct != null) ? wm.pct : 0;
-				var statusStr = (!eng || !eng.started) ? _('Standby') :
-					(wm.pct != null ? (wm.pct + '%') : '--');
-
-				npuDetailCards.push(E('div', { 'class': 'zx133-hw-npu-core' }, [
-					E('div', { 'class': 'zx133-hw-npu-core-top zx133-hw-mono' }, [
-						E('span', {}, item.label),
-						E('strong', {}, statusStr)
-					]),
-					E('div', { 'class': 'zx133-hw-track' }, [
-						E('div', {
-							'class': 'zx133-hw-fill ' + coreFillClass(barWidth, npCores.length + wIdx),
-							'style': 'width:' + barWidth + '%'
-						})
-					]),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						_('%s · HW TX %s').format(
-							formatPps(wm.pps),
-							formatCount(eng ? (eng.hw_tx_done || 0) : 0)
-						))
+			npuDetailCards.push(ppCard(_('PPU fast-path'),
+				np.ppu_armed ? _('Armed') : _('Idle'), [
+					_('PPU clock %d MHz · L2 bridge %s').format(np.ppu_clk_mhz || 0, onOff(np.vid_key_active)),
+					_('d13u %s · active WAN port %s · slots %d').format(
+						onOff(np.d13u_armed),
+						np.active_wan_port >= 0 ? String(np.active_wan_port) : '--',
+						np.active_count || 0),
+					_('PON active %d').format(np.pon_active_count || 0)
 				]));
+
+			npuDetailCards.push(ppCard(_('Bridge FDB'),
+				_('%d hw / %d sw').format(np.fdb_hw || 0, np.fdb_cache || 0), [
+					utText,
+					_('UT slot full %d · Tag slot full %d').format(
+						npUt.ut_slots_full || 0, npUt.tag_slots_full || 0),
+					_('OvF busy %s · OvF pc %s').format(
+						onOff(npUt.ovf_busy), formatCount(npUt.ovf_pc))
+				]));
+
+			npuDetailCards.push(ppCard(_('Traffic Manager (TM)'),
+				tmAvail ? (formatPps(tmOutPps) + ' · ' + formatPps(tmInPps)) : '--', [
+					tmAvail ? _('In %s · Out %s').format(
+						formatCount(npTm.in_fwd), formatCount(npTm.out_fwd)) : '',
+					tmAvail ? _('Drop %s (red_up %s · red_dn %s · woe %s)').format(
+						formatCount(npTm.out_drop), formatCount(npTm.red_up),
+						formatCount(npTm.red_dn), formatCount(npTm.red_woe)) : '',
+					npTm.bmu_normal ? _('BMU %d buffer · jumbo %d · bppe %d').format(
+						npTm.bmu_normal, npTm.bmu_jumbo, npTm.bppe_cnt) : ''
+				]));
+
+			var puntReasonText = [];
+			var reasons = npPunt.reasons || {};
+			Object.keys(reasons).forEach(function(k) {
+				if (reasons[k])
+					puntReasonText.push(k + ' ' + formatCount(reasons[k]));
 			});
+
+			npuDetailCards.push(ppCard(_('Punt & WAN-ID'),
+				_('%s punts').format(formatCount(npPunt.total || 0)), [
+					puntReasonText.length ? puntReasonText.join(' · ') : _('No punt events'),
+					npWanid.available ? _('WAN-ID %d active (%d slots) · PPPoE %d · SNAT %s').format(
+						npWanid.count || 0, npWanid.records_total || 0,
+						npWanid.pppoe || 0, formatCount(npWanid.snat)) : '',
+					npPuntIdm.available ? _('IDM punt %s · slots %d · ovf %d').format(
+						onOff(npPuntIdm.enabled), npPuntIdm.slots || 0, npPuntIdm.overflow || 0) : ''
+				]));
+
+			npuDetailCards.push(ppCard(_('Multicast'),
+				_('Groups %d · ACL %d').format(npMcast.active_groups || 0, npMcast.active_acls || 0), [
+					npMcast.available ? _('Syncs %d · installs %d · updates %d · removals %d · errors %d').format(
+						npMcast.syncs || 0, npMcast.installs || 0, npMcast.updates || 0,
+						npMcast.removals || 0, npMcast.errors || 0) : '',
+					npMcast.available ? _('Wi-Fi %s · CPU copy %s · retry %d').format(
+						onOff(npMcast.wifi), onOff(npMcast.cpu_copy), npMcast.retry_pending || 0) : '',
+					npMcast.cpu_copy_rx ? _('CPU copy RX %s / TX %s').format(
+						formatCount(npMcast.cpu_copy_rx), formatCount(npMcast.cpu_copy_tx)) : ''
+				]));
 		}
 
-		var npuCoresBox = E('div', { 'class': 'zx133-hw-npu-box' }, [
-			E('div', { 'class': 'zx133-hw-npu-head' }, [
-				E('span', { 'class': 'zx133-hw-pp-title' },
-					useIdmWifi ?
-						_('NPU Micro-Engine Cores (8× PPU @ %dMHz + IDM Zero-Copy Wi-Fi)').format(np.ppu_clk_mhz || 1000) :
-						_('NPU Micro-Engine Cores (8× PPU @ %dMHz + 2× WOE v2)').format(np.ppu_clk_mhz || 1000)),
-				E('span', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-					_('Dispatch %s · Offload hit %s').format(
-						formatPps(totalNpuPps),
-						formatPps(totalHitPps)
-					))
-			]),
-			E('div', { 'class': 'zx133-hw-npu-grid' }, npuDetailCards)
-		]);
+		var slotCards = (Array.isArray(np.slots) ? np.slots : []).map(function(sl) {
+			return ppCard(_('Slot %d (%s)').format(sl.index, sl.mode || '--'),
+				_('%d hw / %d sw FDB').format(sl.fdb_hw || 0, sl.fdb_sw || 0), [
+					_('Bridge %s · ports %s').format(sl.bridge || '--', sl.ports || '--'),
+					_('PON %s · Mcast %s · GEM %d').format(sl.pon || '--', sl.mcast || '--', sl.gem || 0),
+					_('L3 %s · VF %s · active %s · Wi-Fi %d').format(
+						onOff(sl.l3), onOff(sl.vf), onOff(sl.act), sl.wifi || 0)
+				]);
+		});
 
-		var hasChip201Port = ports.some(function(p) { return p && p.via_chip201; });
-		var chip201Line = !np.chip201_present ?
-			_('Chip_201: Not detected') :
-			((hasChip201Port || np.chip201_trunk_10g) ?
-				_('Chip_201 10G Trunk: %s').format(np.chip201_trunk_10g ? _('Online') : _('Down')) :
-				_('Chip_201 GPIO Expander: %s').format(_('Online')));
+		var npuGridChildren = npuDetailCards.concat(slotCards);
 
 		npBox = E('div', { 'class': 'zx133-hw-pp-box' }, [
 			E('div', { 'class': 'zx133-hw-pp-head' }, [
 				E('span', { 'class': 'zx133-hw-pp-title' },
-					_('NP Hardware Flow Offload (PPU Fast-L3 + SE_SMMU0 ERAM + SE_STAT + SPA)')),
+					_('NP Hardware Flow Offload (PPU Fast-Path + L2 Bridge + TM/BMU)')),
 				E('div', { 'class': 'zx133-hw-pp-badges' }, [
-					E('span', { 'class': 'zx133-hw-badge ' + spaBadgeCls },
-						_('SPA Engine') + ': ' + spaStatusText),
-					E('span', {
-						'class': 'zx133-hw-badge ' + (np.hw_ready ?
-							'zx133-hw-badge-primary' : 'zx133-hw-badge-muted')
-					}, _('PPU Microcode') + ': ' + _('%d insns').format(np.ppu_prog_len || 0)),
+					E('span', { 'class': 'zx133-hw-badge ' + npBadgeCls }, ppuBadgeText),
 					E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' },
-						_('ERAM Capacity') + ': ' + _('%d flows (256×8)').format(npCap))
+						_('Source') + ': ' + (np.source || '--'))
 				])
 			]),
-			npuCoresBox,
-			E('div', { 'class': 'zx133-hw-pp-grid' }, [
-				E('div', { 'class': 'zx133-hw-pp-card' }, [
-					E('div', { 'class': 'zx133-hw-muted' }, _('ERAM Hash Table (256 buckets × 8 ways)')),
-					E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' },
-						_('%d / %d active').format(np.flows_active || 0, npCap)),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						_('Added %s · Deleted %s · Hash full %s').format(
-							formatCount(np.flows_added),
-							formatCount(np.flows_deleted),
-							formatCount(np.hash_full)
-						))
+			E('div', { 'class': 'zx133-hw-npu-box' }, [
+				E('div', { 'class': 'zx133-hw-npu-head' }, [
+					E('span', { 'class': 'zx133-hw-pp-title' },
+						_('ZX279133 NPU (PPU @ %d MHz · debugfs)').format(np.ppu_clk_mhz || 0)),
+					E('span', { 'class': 'zx133-hw-muted zx133-hw-mono' }, tmSummaryText)
 				]),
-				E('div', { 'class': 'zx133-hw-pp-card' }, [
-					E('div', { 'class': 'zx133-hw-muted' }, _('NP Hardware Forwarding (WAN & LAN/Wi-Fi)')),
-					E('div', { 'class': 'zx133-hw-dir-row zx133-hw-mono' }, [
-						E('span', { 'class': 'zx133-hw-dir-item' }, [
-							E('span', { 'class': 'zx133-hw-rx-label' }, '↓ ' + _('WAN DN')),
-							E('strong', {}, formatMbps(npRates.dn))
-						]),
-						E('span', { 'class': 'zx133-hw-muted' },
-							formatCount(np.hw_pkts_dn) + ' ' + _('pkts'))
-					]),
-					E('div', { 'class': 'zx133-hw-dir-row zx133-hw-mono' }, [
-						E('span', { 'class': 'zx133-hw-dir-item' }, [
-							E('span', { 'class': 'zx133-hw-tx-label' }, '↑ ' + _('WAN UP')),
-							E('strong', {}, formatMbps(npRates.up))
-						]),
-						E('span', { 'class': 'zx133-hw-muted' },
-							formatCount(np.hw_pkts_up) + ' ' + _('pkts'))
-					]),
-					E('div', { 'class': 'zx133-hw-dir-row zx133-hw-mono' }, [
-						E('span', { 'class': 'zx133-hw-dir-item' }, [
-							E('span', { 'class': 'zx133-hw-lan-label' }, '⇄ ' + _('LAN/Wi-Fi')),
-							E('strong', {}, formatMbps(npRates.lan))
-						]),
-						E('span', { 'class': 'zx133-hw-muted' },
-							formatCount(np.hw_pkts_lan) + ' ' + _('pkts'))
-					]),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, totalFooterStr)
-				]),
-				E('div', { 'class': 'zx133-hw-pp-card' }, [
-					E('div', { 'class': 'zx133-hw-muted' }, _('PPU / SE_SMMU0 / Chip_201 Status')),
-					E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' },
-						_('Lookup: %s · Stat valid: %d').format(
-							formatCount(np.smmu0_ikey),
-							np.se_stat_vld || 0
-						)),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						_('PPU cnt %s · Drop %s · UOPC data %s').format(
-							formatCount(np.ppu_cnt0),
-							formatCount(np.ppu_drop),
-							formatCount(np.uopc_nomci)
-						)),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, chip201Line)
-				])
+				E('div', { 'class': 'zx133-hw-npu-grid' }, npuGridChildren)
 			])
 		]);
 	}
 
+	/* ------------------------------------------------------------------ */
+	/* Wi-Fi hardware offload (QCA WOE)                                   */
+	/* ------------------------------------------------------------------ */
 	var woe = data.woe || {};
-	var woeEngines = Array.isArray(woe.engines) ? woe.engines : [];
-	var woe0 = null;
-	var woe1 = null;
-
-	woeEngines.forEach(function(e) {
-		if (e && e.id === 0)
-			woe0 = e;
-		else if (e && e.id === 1)
-			woe1 = e;
-	});
-
-	function woeBadge(eng, label) {
-		if (!eng || !woe.available)
-			return E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' }, label + ': ' + _('Unavailable'));
-		if (eng.started)
-			return E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-success' }, label + ': ' + _('Active'));
-		if (eng.attached)
-			return E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-warning' }, label + ': ' + _('Attached'));
-		return E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' }, label + ': ' + _('Offline'));
-	}
-
-	function renderWoeCard(title, eng) {
-		if (!eng) {
-			return E('div', { 'class': 'zx133-hw-pp-card' }, [
-				E('div', { 'class': 'zx133-hw-muted' }, title),
-				E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' }, _('Not attached')),
-				E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, '--')
-			]);
-		}
-
-		var ringMeta = [];
-
-		if (eng.hw_ring != null)
-			ringMeta.push('ring ' + eng.hw_ring);
-		if (eng.red_qid)
-			ringMeta.push('qid ' + eng.red_qid);
-		if (eng.trigger_pa)
-			ringMeta.push('trigger ' + eng.trigger_pa);
-		ringMeta.push('wifi ' + eng.wifi_rd + '/' + eng.wifi_wr);
-		ringMeta.push('cpu ' + eng.cpu_rd + '/' + eng.cpu_wr);
-
-		return E('div', { 'class': 'zx133-hw-pp-card' }, [
-			E('div', { 'class': 'zx133-hw-muted' }, title),
-			E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' },
-				_('HW TX %s · CPU %s').format(
-					formatCount(eng.hw_tx_done),
-					formatCount(eng.cpu_tx_done)
-				)),
-			E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-				_('Tokens freed %s · Kicks %s').format(
-					formatCount(eng.tokens_freed),
-					formatCount(eng.cpu_kicks)
-				)),
-			E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' }, ringMeta.join(' · '))
-		]);
-	}
-
-	var idmWifiInfo = np.idm_wifi || {};
-	var useIdmWifiBox = !woe.available && idmWifiInfo.available;
 	var woeBox;
 
-	if (useIdmWifiBox) {
-		var idmBadgeCls = idmWifiInfo.enabled ? 'zx133-hw-badge-success' : 'zx133-hw-badge-warning';
-		var idmBadgeState = idmWifiInfo.enabled ? _('Active') : _('Standby');
-
+	if (!woe.available) {
 		woeBox = E('div', { 'class': 'zx133-hw-pp-box' }, [
 			E('div', { 'class': 'zx133-hw-pp-head' }, [
-				E('span', { 'class': 'zx133-hw-pp-title' },
-					_('IDM Zero-Copy Wi-Fi Hardware Offload (NP PPU → IDM PagePool → mac80211 AQL → MT7916)')),
-				E('div', { 'class': 'zx133-hw-pp-badges' }, [
-					E('span', { 'class': 'zx133-hw-badge ' + idmBadgeCls }, 'IDM0 2.4G: ' + idmBadgeState),
-					E('span', { 'class': 'zx133-hw-badge ' + idmBadgeCls }, 'IDM1 5G: ' + idmBadgeState)
-				])
-			]),
-			E('div', { 'class': 'zx133-hw-pp-grid' }, [
-				E('div', { 'class': 'zx133-hw-pp-card' }, [
-					E('div', { 'class': 'zx133-hw-muted' }, _('IDM0 (2.4 GHz · Zero-Copy PagePool)')),
-					E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' },
-						_('TX %s · %s').format(
-							formatCount(idmWifiInfo.band0_pkts || 0),
-							formatBytes(idmWifiInfo.band0_bytes || 0)
-						)),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						'NP PPU -> IDM QID 0x193 -> mac80211 fq_codel + AQL')
-				]),
-				E('div', { 'class': 'zx133-hw-pp-card' }, [
-					E('div', { 'class': 'zx133-hw-muted' }, _('IDM1 (5 GHz · Zero-Copy PagePool)')),
-					E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' },
-						_('TX %s · %s').format(
-							formatCount(idmWifiInfo.band1_pkts || 0),
-							formatBytes(idmWifiInfo.band1_bytes || 0)
-						)),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						'NP PPU -> IDM QID 0x193 -> mac80211 fq_codel + AQL')
-				]),
-				E('div', { 'class': 'zx133-hw-pp-card' }, [
-					E('div', { 'class': 'zx133-hw-muted' }, _('IDM PagePool & Direct Fastpath')),
-					E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' },
-						_('%d pages · %s').format(
-							idmWifiInfo.pool_pages || 2048,
-							formatBytes(idmWifiInfo.bytes || 0)
-						)),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						_('Total %s pkts · Drops %s').format(
-							formatCount(idmWifiInfo.pkts || 0),
-							formatCount(idmWifiInfo.drops || 0)
-						)),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						'Ports 32..47 -> napi_build_skb() -> dev_queue_xmit()')
-				])
-			])
-		]);
-	} else if (!woe.available) {
-		woeBox = E('div', { 'class': 'zx133-hw-pp-box' }, [
-			E('div', { 'class': 'zx133-hw-pp-head' }, [
-				E('span', { 'class': 'zx133-hw-pp-title' },
-					_('WOE v2 Wi-Fi Hardware Offload (WOE0 2.4G + WOE1 5G + MT7916 WFDMA)')),
+				E('span', { 'class': 'zx133-hw-pp-title' }, _('Wi-Fi Hardware Offload (QCA WOE)')),
 				E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' }, _('Unavailable'))
 			]),
 			E('div', { 'class': 'zx133-hw-muted' },
-				_('Cannot read /sys/kernel/debug/zx279133-np/woe.'))
+				_('Cannot read /sys/kernel/debug/zx279133_wifi.'))
 		]);
 	} else {
-		var ddrMib = woe.ddr_size ? Math.round(woe.ddr_size / (1024 * 1024)) : 0;
-		var tok0Range = woe0 ? (woe0.token_start + '..' + woe0.token_end) : '1024..3071';
-		var tok1Range = woe1 ? (woe1.token_start + '..' + woe1.token_end) : '3072..7167';
-		var sharedIrq = (woe0 ? (woe0.irq || 0) : 0) + (woe1 ? (woe1.irq || 0) : 0);
-		var tkplaMiss = (woe0 ? (woe0.tkpla_miss || 0) : 0) + (woe1 ? (woe1.tkpla_miss || 0) : 0);
-		var ddrVal = (woe.ddr_pa || '0x9a000000') + ' (' + ddrMib + ' MiB)' +
-			(woe.pcie_bar0 ? (' · BAR0 ' + woe.pcie_bar0) : '');
+		var woeIdle = /idle/i.test(woe.mode || '');
+		var woeBadgeCls = woe.active ? 'zx133-hw-badge-success' :
+			(woeIdle ? 'zx133-hw-badge-warning' : 'zx133-hw-badge-muted');
+		var woeBadgeText = woe.mode || (woe.active ? _('Active') : _('Standby'));
 
 		woeBox = E('div', { 'class': 'zx133-hw-pp-box' }, [
 			E('div', { 'class': 'zx133-hw-pp-head' }, [
-				E('span', { 'class': 'zx133-hw-pp-title' },
-					_('WOE v2 Wi-Fi Hardware Offload (WOE0 2.4G + WOE1 5G + MT7916 WFDMA)')),
+				E('span', { 'class': 'zx133-hw-pp-title' }, _('Wi-Fi Hardware Offload (QCA WOE)')),
 				E('div', { 'class': 'zx133-hw-pp-badges' }, [
-					woeBadge(woe0, 'WOE0 2.4G'),
-					woeBadge(woe1, 'WOE1 5G')
+					E('span', { 'class': 'zx133-hw-badge ' + woeBadgeCls }, woeBadgeText),
+					E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' },
+						_('Driver') + ': ' + (woe.driver || '--'))
 				])
 			]),
 			E('div', { 'class': 'zx133-hw-pp-grid' }, [
-				renderWoeCard(_('WOE0 (2.4 GHz · Port 49 · QID 0x187)'), woe0),
-				renderWoeCard(_('WOE1 (5 GHz · Port 50 · QID 0x189)'), woe1),
-				E('div', { 'class': 'zx133-hw-pp-card' }, [
-					E('div', { 'class': 'zx133-hw-muted' }, _('WOE v2 DDR & TKPLA Token Pool')),
-					E('div', { 'class': 'zx133-hw-pp-val zx133-hw-mono' }, ddrVal),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						_('Tokens: WOE0 %s · WOE1 %s').format(tok0Range, tok1Range)),
-					E('div', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-						_('TKPLA paired %s · Shared IRQ %s · Miss %s').format(
-							formatCount(woe.tkpla_paired || 0),
-							formatCount(sharedIrq),
-							formatCount(tkplaMiss)
-						))
+				ppCard(_('WOE state'), woe.mode || '--', [
+					_('woe_enable %s · WMM QoS %s').format(woe.woe_enable || '--', onOff(woe.wmm_qos)),
+					_('WOE clock %d MHz').format(woe.clk_mhz || 0),
+					woe.active ? _('Hardware offload active') : _('AP traffic uses CPU path (WOE idle)')
+				]),
+				ppCard(_('Datapath flags'),
+					_('d17 %s · d18 %s · d21 %s').format(onOff(woe.d17), onOff(woe.d18), onOff(woe.d21)), [
+					_('AP %d · STA %d · traffic points %d').format(woe.aps || 0, woe.stas || 0, woe.tp_count || 0),
+					_('Radio: ath12k QCN9274 (Wi-Fi 7)')
+				]),
+				ppCard(_('TX path'),
+					woe.active ? _('HW offload') : _('CPU / mac80211'), [
+					_('wmm_qos %s · d21 %s').format(onOff(woe.wmm_qos), onOff(woe.d21)),
+					_('engines attached: %d').format((Array.isArray(woe.engines) ? woe.engines.length : 0))
 				])
 			])
 		]);
 	}
+
+	/* ------------------------------------------------------------------ */
+	/* FTTR downlink (ZX279133 FTTR MAC / ZFP)                            */
+	/* ------------------------------------------------------------------ */
+	var fttr = data.fttr || {};
+	var fttrBox;
+
+	if (fttr.available) {
+		var fttrBadgeCls = fttr.enabled ? 'zx133-hw-badge-success' : 'zx133-hw-badge-muted';
+		var fttrBadgeText = fttr.enabled ? _('Forwarding') : (fttr.zfp_fttr ? _('Ready (idle)') : _('Off'));
+
+		fttrBox = E('div', { 'class': 'zx133-hw-pp-box' }, [
+			E('div', { 'class': 'zx133-hw-pp-head' }, [
+				E('span', { 'class': 'zx133-hw-pp-title' }, _('FTTR Downlink (ZX279133 FTTR / ZFP)')),
+				E('div', { 'class': 'zx133-hw-pp-badges' }, [
+					E('span', { 'class': 'zx133-hw-badge ' + fttrBadgeCls }, fttrBadgeText),
+					E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' }, 'netdev: fttr0')
+				])
+			]),
+			E('div', { 'class': 'zx133-hw-pp-grid' }, [
+				ppCard(_('FTTR port'),
+					_('UNI %d · SDT %s').format(fttr.uni || 0, fttr.sdt || '--'), [
+						_('zfp_fttr %s · enabled %s').format(onOff(fttr.zfp_fttr), onOff(fttr.enabled)),
+						_('Hairpin %s · isolate %s').format(onOff(fttr.hairpin), onOff(fttr.isolate)),
+						_('ONU mask %s').format(fttr.onu_mask || '--')
+					]),
+				ppCard(_('FTTR queues'),
+					_('in_pc %d · tx %s').format(fttr.in_pc || 0, fttr.tx_pc || '--'), [
+						_('learned %d · zcam %d · fail %d').format(
+							fttr.learned || 0, fttr.zcam || 0, fttr.zcam_fail || 0),
+						_('GEM tail %s · up_hw %s').format(fttr.gem_tail || '--', fttr.up_hw || '--'),
+						_('hp %d · l2hp armed %s').format(fttr.hp || 0, onOff(fttr.l2hp_armed))
+					]),
+				ppCard(_('FTTR FDB'),
+					_('%d / %d').format(fttr.learned || 0, fttr.fdb_max || 0), [
+						_('FDB full %d').format(fttr.fdb_full || 0),
+						_('rx_no_gem %d · OMCI SP %d').format(fttr.rx_no_gem || 0, fttr.omci_sp || 0),
+						_('PON echo drops %d').format(fttr.pon_echo_drops || 0)
+					])
+			])
+		]);
+	} else {
+		fttrBox = E('div', { 'class': 'zx133-hw-pp-box' }, [
+			E('div', { 'class': 'zx133-hw-pp-head' }, [
+				E('span', { 'class': 'zx133-hw-pp-title' }, _('FTTR Downlink (ZX279133 FTTR / ZFP)')),
+				E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' }, _('Unavailable'))
+			]),
+			E('div', { 'class': 'zx133-hw-muted' },
+				_('Cannot read /sys/kernel/debug/zx279133-fttr.'))
+		]);
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Optical / PON link detail                                          */
+	/* ------------------------------------------------------------------ */
+	var optBadge = getOnuBadge(optical);
+	var optM = getOpticalMetrics(optical);
+	var optBox = E('div', { 'class': 'zx133-hw-pp-box' }, [
+		E('div', { 'class': 'zx133-hw-pp-head' }, [
+			E('span', { 'class': 'zx133-hw-pp-title' }, _('PON Optical Module & ONU State')),
+			E('div', { 'class': 'zx133-hw-pp-badges' }, [
+				E('span', { 'class': 'zx133-hw-badge ' + optBadge.cls }, optBadge.text),
+				E('span', { 'class': 'zx133-hw-badge zx133-hw-badge-muted' },
+					_('Source') + ': ' + (optical.source || '--'))
+			])
+		]),
+		E('div', { 'class': 'zx133-hw-pp-grid' }, [
+			ppCard(_('Optical DDM'),
+				_('RX %s dBm · TX %s dBm').format(
+					optM.rxDbm != null ? optM.rxDbm.toFixed(2) : '--',
+					optM.txDbm != null ? ((optM.txDbm >= 0 ? '+' : '') + optM.txDbm.toFixed(2)) : '--'), [
+					_('Temp %s °C · VCC %s V · Bias %s mA').format(
+						optM.tempC != null ? optM.tempC.toFixed(1) : '--',
+						optM.voltV != null ? optM.voltV.toFixed(2) : '--',
+						optical.tx_bias_ma != null ? Number(optical.tx_bias_ma).toFixed(2) : '--'),
+					_('DDM %s · calibrated %s').format(onOff(optical.ddm_valid), onOff(optical.diag_ok)),
+					optical.calib_source ? _('Calib %s · %s').format(
+						optical.calib_status || '--', optical.calib_source) : '',
+					optical.calib_chip ? _('Chip %s · requested %s').format(
+						optical.calib_chip, optical.calib_requested_mode || '--') : ''
+				]),
+			ppCard(_('PON state'),
+				formatPonMode(optical.active_mode || optical.configured_mode), [
+					_('ONU state %s · ONU-ID %s').format(
+						optical.onu_state_name || '--',
+						optical.onu_id_valid ? String(optical.onu_id) : '--'),
+					_('RX LOS %s · PLL %s · CDR %s').format(
+						optical.rx_los ? _('On') : _('Off'),
+						onOff(optical.pll_locked), onOff(optical.cdr_locked)),
+					_('DS synced %s · service ready %s').format(
+						onOff(optical.ds_synced), onOff(optical.service_ready)),
+					_('Keys %s · OMCI MIC %s · flows %d').format(
+						onOff(optical.keys_derived), onOff(optical.omci_mic_verified), optical.flow_count || 0)
+				]),
+			ppCard(_('PON identity'),
+				optical.sn || '--', [
+					optical.loid ? _('LOID %s').format(optical.loid) : '',
+					optical.eqd ? _('EqD %s').format(optical.eqd) : '',
+					optical.serdes_sequence ? _('SerDes %s').format(optical.serdes_sequence) : '',
+					optical.pon_tag ? _('PON tag %s').format(optical.pon_tag) : '',
+					optical.factory_model ? _('Factory %s %s').format(
+						optical.factory_model, optical.factory_hw_ver || '') : ''
+				]),
+			ppCard(_('PON counters'),
+				_('PLOAM RX %s / TX %s').format(
+					formatCount(optical.ploam_rx), formatCount(optical.ploam_tx)), [
+					_('OMCI RX %s / TX %s').format(
+						formatCount(optical.omci_rx), formatCount(optical.omci_tx)),
+					_('FIFO recoveries %d · O5 stall %d').format(
+						optical.fifo_recoveries || 0, optical.o5_stall_recoveries || 0),
+					_('Deactivate %d · IRQ %s').format(
+						optical.deactivate_cnt || 0, formatCount(optical.irq_cnt))
+				])
+		])
+	]);
 
 	return E('section', { 'class': 'zx133-hw-panel' }, [
 		E('div', { 'class': 'zx133-hw-panel-head' }, [
 			E('h3', {}, _('Physical Network Interfaces & NP Hardware Acceleration')),
 			E('span', { 'class': 'zx133-hw-muted zx133-hw-mono' },
-				hasChip201Port ?
-					(useIdmWifiBox ?
-						'ZX279133 NP (8× PPU + Chip_201 10GBASE-R→2.5G + 3× GEPHY + IDM Wi-Fi)' :
-						'ZX279133 NP (8× PPU + Chip_201 10GBASE-R→2.5G + 3× GEPHY + WOE v2)') :
-					(useIdmWifiBox ?
-						'ZX279133 NP (8× PPU + 4× GEPHY + Chip_201 + IDM Wi-Fi)' :
-						'ZX279133 NP (8× PPU + 4× GEPHY + Chip_201 + WOE v2)'))
+				'ZX279133 NP (PPU ' + (np.ppu_armed ? 'armed' : 'idle') + ' · L2 bridge · TM/BMU · FTTR · QCA WOE)')
 		]),
 		E('div', { 'class': 'zx133-hw-panel-body' }, [
 			E('div', { 'class': 'zx133-hw-ports-grid' }, portCards),
+			optBox,
 			npBox,
-			woeBox
+			woeBox,
+			fttrBox
 		])
 	]);
 }
@@ -1161,7 +993,18 @@ return view.extend({
 		}, _('Refresh now'));
 
 		var boardModel = (this.currData.cpu && this.currData.cpu.model) ?
-			this.currData.cpu.model : 'ZTE ZXHN G7615AV5';
+			this.currData.cpu.model : 'ZTE ZXHN G7716V6';
+		var sysInfo = this.currData.system || {};
+		var sysParts = [];
+
+		if (sysInfo.distro)
+			sysParts.push(sysInfo.distro + ' ' + (sysInfo.release || ''));
+		if (sysInfo.revision)
+			sysParts.push(sysInfo.revision);
+		if (sysInfo.kernel)
+			sysParts.push('Linux ' + sysInfo.kernel);
+		if (sysParts.length > 0)
+			boardModel += ' · ' + sysParts.join(' · ');
 
 		dom.content(contentBox, [
 			renderKpiSection(this.currData, null, 0),
